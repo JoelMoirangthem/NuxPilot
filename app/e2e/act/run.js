@@ -52,11 +52,13 @@ const kcalcs = () => { try { return execFileSync('pgrep', ['-x', 'kcalc']).toStr
       const shown = await display();
       check(`"${text}"`, shown === expected && answer.includes(`= ${expected}`), `display "${shown}", panel "${answer}"`);
     }
-    const win = (await desktop.windows()).find((w) => /kcalc/i.test(w.app));
-    const full = path.join(tmp, 'full.png');
-    execFileSync('spectacle', ['-b', '-n', '-f', '-o', full], { stdio: 'ignore', timeout: 30000 });
-    execFileSync('python3', ['-B', path.join(APP, 'e2e/m0/crop.py'), full, path.join(OUT, 'kcalc.png'), ...[win.rect.x, win.rect.y, win.rect.w, win.rect.h].map(String)]);
-    fs.rmSync(full);
+    try { // evidence only: spectacle can fail to write on a busy session
+      const win = (await desktop.windows()).find((w) => /kcalc/i.test(w.app));
+      const full = path.join(tmp, 'full.png');
+      execFileSync('spectacle', ['-b', '-n', '-f', '-o', full], { stdio: 'ignore', timeout: 30000 });
+      execFileSync('python3', ['-B', path.join(APP, 'e2e/m0/crop.py'), full, path.join(OUT, 'kcalc.png'), ...[win.rect.x, win.rect.y, win.rect.w, win.rect.h].map(String)]);
+      fs.rmSync(full);
+    } catch (e) { console.log(`no screenshot: ${e.message.split('\n')[0]}`); }
 
     fixture = await startFixture(desktop);
     const clicked = (name) => fixture.events.some((e) => e.event === 'clicked' && e.name === name);
