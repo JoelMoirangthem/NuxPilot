@@ -1,0 +1,12 @@
+{
+  "name": "nus-linux",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron . --ozone-platform=x11",
+    "test": "node --test test.js"
+  },
+  "devDependencies": { "electron": "^43.10.1" }
+}

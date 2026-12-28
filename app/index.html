@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<title>Nus for Linux</title>
+<style>
+  body { font: 14px system-ui, sans-serif; background: #15171c; color: #eee; margin: 14px; }
+  input, select, button { font: inherit; box-sizing: border-box; padding: 7px; margin: 4px 0; border-radius: 6px; border: 1px solid #444; background: #22252c; color: #eee; }
+  input, select { width: 100%; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .5; }
+  #answer { min-height: 48px; margin: 10px 0; font-size: 16px; }
+  small { color: #999; }
+</style>
+<form id="askform">
+  <input id="goal" placeholder="What do you want to do?" autocomplete="off" required>
+  <button id="ask">Show me</button>
+  <button type="button" id="mic">🎤 Speak</button>
+  <button type="button" id="next">Next step</button>
+  <button type="button" id="stop">Clear</button>
+</form>
+<div id="answer" aria-live="polite"></div>
+<details id="settings">
+  <summary>Settings: <span id="current"></span></summary>
+  <select id="provider"></select>
+  <input id="url" placeholder="https://your-server/v1">
+  <input id="key" type="password" autocomplete="off">
+  <button type="button" id="keypage">Get a key</button>
+  <button type="button" id="connect">Connect</button>
+  <button type="button" id="install">Install local AI and voice (about 650 MB)</button>
+  <select id="model"></select>
+  <small id="note"></small>
+</details>
+<script src="ui.js"></script>
