@@ -36,7 +36,7 @@ function load(folders = dirs()) {
 }
 
 // Exact name, short id, generic name, then the last word of the generic name ("calculator").
-function find(query, apps = load()) {
+function matching(query, apps = load()) {
   const q = String(query).toLowerCase().trim();
   const tests = [
     (a) => a.name.toLowerCase() === q,
@@ -45,9 +45,10 @@ function find(query, apps = load()) {
     (a) => a.generic.toLowerCase().endsWith(` ${q}`),
     (a) => a.name.toLowerCase().split(' ').includes(q),
   ];
-  for (const t of tests) { const hit = apps.find(t); if (hit) return hit; }
-  return null;
+  for (const t of tests) { const hits = apps.filter(t); if (hits.length) return hits; }
+  return [];
 }
+const find = (query, apps) => matching(query, apps)[0] || null;
 
 // Whether a window (KWin resource class) belongs to the app.
 function owns(app, win) {
@@ -56,4 +57,4 @@ function owns(app, win) {
   return !!c && ids.some((i) => i && (i === c || c.split('.').pop() === i));
 }
 
-module.exports = { load, find, owns, parse };
+module.exports = { load, find, matching, owns, parse };

@@ -19,6 +19,8 @@ async function task(ctx, fn) {
 
 exports.task = task;
 exports.register = (ctx) => {
+  // Runs first for every request, so "Do it for me" never acts on an older one.
+  ctx.commands.register({ match: (text) => { ctx.lastGoal = text; return null; } });
   ctx.commands.register({
     match: (text) => rules.arithmetic(text),
     run: (sum) => task(ctx, (opts) => calculate(ctx, sum, opts)),
@@ -29,8 +31,9 @@ exports.register = (ctx) => {
       return name && catalog.find(name) ? name : null;
     },
     run: (name) => task(ctx, async ({ signal }) => {
-      const { app, launched } = await openApp(ctx, name, { signal });
-      return { instruction: launched ? `Opened ${app.name}.` : `${app.name} is already open.` };
+      const { app, launched, raised } = await openApp(ctx, name, { signal });
+      if (launched) return { instruction: `Opened ${app.name}.`, verified: true };
+      return { instruction: raised ? `${app.name} was already open. I brought it to the front.` : `${app.name} is already open, but I could not bring it to the front.`, verified: raised };
     }),
   });
 };

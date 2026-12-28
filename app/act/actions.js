@@ -1,21 +1,14 @@
 // The fixed list of things Hands can do, each checked at execution time and verified by reading.
 'use strict';
 const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 const catalog = require('./catalog');
 const { needed } = require('./consent');
 
-const sleep = (ms, signal) => new Promise((resolve, reject) => {
-  if (signal?.aborted) return reject(signal.reason);
-  const t = setTimeout(resolve, ms);
-  signal?.addEventListener('abort', () => { clearTimeout(t); reject(signal.reason); }, { once: true });
-});
-
-async function poll(fn, ms, signal, every = 100) {
-  for (const end = Date.now() + ms; ; await sleep(every, signal)) {
-    const v = await fn();
-    if (v || Date.now() >= end) return v;
-  }
-}
+// App strings go into model prompts and history: one line each.
+const line = (s) => String(s ?? '').replace(/[\s\u0085\u2028\u2029]+/g, ' ').trim();
+const { sleep, poll, raise, mark, aim, nudge, snapshot, changed } = require('./window');
 
 const readText = async (ctx, window, signal) => (await ctx.desktop.call('text', { window }, { signal })).text || '';
 
@@ -25,29 +18,52 @@ const launch = (app) => new Promise((resolve, reject) => {
   c.on('spawn', () => { c.unref(); resolve(); });
 });
 
-// Returns {window, launched}. Throws unless a window of the app is really there.
-async function openApp(ctx, name, { signal, apps, start = launch, timeout = 15000 } = {}) {
-  const app = catalog.find(name, apps);
-  if (!app) throw new Error(`I found no installed app called "${name}".`);
-  const windowOf = async () => (await ctx.desktop.windows()).filter((w) => catalog.owns(app, w)).pop();
-  const open = await windowOf();
-  if (open) return { app, window: open, launched: false };
+// Returns {window, launched, raised}. An open window is brought forward. Throws unless a window of the app is really there.
+async function openApp(ctx, name, { signal, apps = catalog.load(), start = launch, timeout = 15000 } = {}) {
+  const found = catalog.matching(name, apps);
+  if (!found.length) throw new Error(`I found no installed app called "${name}".`);
+  const windowOf = async (list) => {
+    const window = (await ctx.desktop.windows()).filter((w) => list.some((a) => catalog.owns(a, w))).pop();
+    return window && { window, app: list.find((a) => catalog.owns(a, window)) };
+  };
+  const open = await windowOf(found); // any app that answers to the name, so "text editor" finds the open one
+  if (open) return { ...open, launched: false, raised: await raise(ctx, open.window, signal) };
+  const app = found[0];
   signal?.throwIfAborted();
   await start(app);
-  const window = await poll(windowOf, timeout, signal, 300);
-  if (!window) throw new Error(`I started ${app.name}, but I see no window for it.`);
-  return { app, window, launched: true };
+  const hit = await poll(() => windowOf([app]), timeout, signal, 300);
+  if (!hit) throw new Error(`I started ${app.name}, but I see no window for it.`);
+  return { ...hit, launched: true, raised: true };
+}
+
+const opener = (target) => new Promise((resolve, reject) => {
+  const c = spawn('gio', ['open', target], { detached: true, stdio: 'ignore' });
+  c.on('error', reject);
+  c.on('exit', (code) => (code ? reject(new Error(`The desktop could not open ${target}.`)) : resolve()));
+});
+
+// target is an http(s) address or an existing folder. Verified by a window appearing or changing its title.
+async function openTarget(ctx, target, { signal, open = opener, timeout = 10000 } = {}) {
+  const url = /^https?:\/\//i.test(target);
+  if (url) new URL(target);
+  else if (!path.isAbsolute(target) || !fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`"${target}" is not a web address or a folder on this computer.`);
+  }
+  const titles = async () => (await ctx.desktop.windows()).filter((w) => w.pid !== process.pid);
+  const before = await titles();
+  signal?.throwIfAborted();
+  await open(target);
+  const window = await poll(async () => (await titles()).find((w) => !before.some((b) => b.id === w.id && b.title === w.title)
+    && (url || w.title.includes(path.basename(target)))), timeout, signal, 300)
+    || (!url && before.find((w) => w.title.includes(path.basename(target))));
+  if (!window) return { instruction: `I asked the desktop to open ${target}, but I saw no window change, so I cannot confirm it.`, verified: false };
+  await raise(ctx, window, signal);
+  return { instruction: `Opened ${target}. The window "${window.title}" shows it.`, verified: true };
 }
 
 const DIGITS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 const OPS = { '+': 'Add', '-': 'Subtract', '*': 'Multiply', '/': 'Divide' };
 const SHOWN = { '*': '×', '/': '÷' };
-
-async function ring(ctx, control, signal, ms = 120) {
-  if (!control.rect) return;
-  ctx.overlay.draw([{ kind: 'ring', rect: control.rect }]);
-  await sleep(ms, signal);
-}
 
 async function press(ctx, control, signal) {
   signal?.throwIfAborted();
@@ -89,7 +105,7 @@ async function calculate(ctx, { tokens, value }, { signal, step = () => {}, deci
   let typed = '', shown = '';
   for (let i = 0; i < keys.length; i++) {
     const [name, symbol] = keys[i];
-    await ring(ctx, all[i], signal);
+    await mark(ctx, all[i].rect, signal, 120);
     await press(ctx, all[i], signal);
     // KCalc may write ".5" as "0.5".
     typed += symbol === '.' && !/\d$/.test(typed) ? '0.' : symbol;
@@ -98,7 +114,7 @@ async function calculate(ctx, { tokens, value }, { signal, step = () => {}, deci
     }
     step(`Pressed ${name}. Display: ${shown}`);
   }
-  await ring(ctx, button('Equals'), signal);
+  await mark(ctx, button('Equals').rect, signal, 120);
   await press(ctx, button('Equals'), signal);
   await poll(async () => NUMBER.test(shown = await display()), 2000, signal);
   ctx.overlay.clear();
@@ -114,51 +130,124 @@ async function calculate(ctx, { tokens, value }, { signal, step = () => {}, deci
 const KEY = /^(?:(?:ctrl|shift|alt)\+){0,3}(?:enter|return|tab|escape|backspace|delete|space|home|end|left|right|up|down|pageup|pagedown|f(?:[1-9]|1[0-2])|[a-z0-9])$/i;
 const secret = (c) => !!c && (c.sensitive || c.role === 'password text');
 
+// Has the thing the person said Yes to changed while the card was open?
+async function unchanged(ctx, seen, controls, signal) {
+  const now = (await ctx.desktop.windows()).find((w) => w.id === seen.window.id);
+  if (!now || now.title !== seen.window.title) return false;
+  const fresh = await ctx.desktop.controls(now);
+  if (!controls.filter(Boolean).every((c) => fresh.some((f) => f.ref === c.ref && f.name === c.name && f.role === c.role))) return false;
+  const text = (await readText(ctx, now, signal).catch(() => { signal?.throwIfAborted(); return ''; })).slice(0, 4000);
+  return text === seen.screen.slice(0, 4000);
+}
+const STALE = { declined: true, stale: true };
+
+const BUTTON = { double_click: ['left', 'left'], right_click: ['right'] };
+
+async function pointer(ctx, window, control, action, { signal, pace = 1 }) {
+  const before = await snapshot(ctx, window, signal);
+  const [p] = await aim(ctx, window, [control], { signal, ms: 250 * pace });
+  for (const button of BUTTON[action]) await ctx.desktop.call('input.pointer', { ...p, button }, { signal });
+  return !!await changed(ctx, window, before, signal);
+}
+
+// Keys do the scrolling: the desktop has no wheel primitive.
+const SCROLL = { up: 'pageup', down: 'pagedown', left: 'left', right: 'right', top: 'ctrl+home', bottom: 'ctrl+end' };
+async function sendKey(ctx, window, chord, { signal, times = 1, wait = 2000 }) {
+  const before = await snapshot(ctx, window, signal);
+  if (!await raise(ctx, window, signal)) throw new Error(`I could not bring "${window.title}" to the front, so I did not press ${chord}.`);
+  for (let i = 0; i < times; i++) await ctx.desktop.call('input.key', { chord }, { signal, timeout: 100000 });
+  return !!await changed(ctx, window, before, signal, wait);
+}
+
+const scroll = (ctx, window, direction, { signal, little } = {}) => (little && /^(up|down)$/.test(direction)
+  ? sendKey(ctx, window, direction, { signal, times: 4 }) : sendKey(ctx, window, SCROLL[direction], { signal }));
+
+// from: a control. to: a control, or a direction for a slider.
+async function drag(ctx, window, from, to, { signal, pace = 1 }) {
+  if (from.role === 'slider' && typeof to === 'string') {
+    await mark(ctx, from.rect, signal, 250 * pace);
+    const r = await nudge(ctx, from.ref, to === 'right' || to === 'up' ? 1 : -1, signal);
+    ctx.overlay.clear();
+    return { verified: r.after !== r.before, note: `The slider went from ${r.before} to ${r.after}.` };
+  }
+  if (typeof to === 'string') throw new Error('Tell me what to drag it onto.');
+  const before = await snapshot(ctx, window, signal);
+  const [a, b] = await aim(ctx, window, [from, to], { signal, ms: 250 * pace });
+  try { await ctx.desktop.call('input.drag', { x: a.x, y: a.y, toX: b.x, toY: b.y }, { signal }); }
+  catch (e) {
+    if (e.code !== 'unsupported') throw e;
+    throw Object.assign(new Error('I cannot drag yet: the desktop helper has no drag function.'), { code: 'unsupported' });
+  }
+  return { verified: !!await changed(ctx, window, before, signal) };
+}
+
 // One action from the model. seen is the observation the model chose from.
-async function execute(ctx, action, seen, { signal, consent, confirmAll = false, ...opening }) {
+async function execute(ctx, action, seen, { signal, consent, confirmAll = false, goal = '', pace = 1, user = false, ...opening }) {
   if (action.action === 'open_app') {
-    if (confirmAll && !await consent.ask({ action: 'Open an app', target: action.name, app: action.name }, signal)) return { declined: true };
+    const found = catalog.find(action.name, opening.apps);
+    const why = needed({ action: 'open_app', name: `${action.name} ${found?.id} ${found?.name} ${found?.generic}` })
+      || (confirmAll ? 'The model on this computer can be wrong, so each step needs your Yes.' : null);
+    if (why && !await consent.ask({ action: `Open ${JSON.stringify(action.name)}. ${why}`, target: action.name, app: action.name }, signal)) return { declined: true };
     const { app } = await openApp(ctx, action.name, { signal, ...opening });
     return { done: `Opened ${app.name}.`, app: app.name };
+  }
+  if (action.action === 'open_url') {
+    // An address the person did not say could carry screen text to a stranger, so it needs a yes.
+    const said = goal.toLowerCase().includes(action.name.toLowerCase());
+    if ((confirmAll || !said) && !await consent.ask({ action: `Open ${action.name}`, target: action.name, app: 'desktop' }, signal)) return { declined: true };
+    const r = await openTarget(ctx, action.name, { signal, ...opening });
+    return { done: r.instruction };
   }
   const { window, controls } = seen;
   if (!window) throw new Error('No window is open.');
   const control = action.id >= 0 ? controls[action.id] : undefined;
-  if (action.action === 'click' || action.action === 'type') {
+  const pointed = ['click', 'double_click', 'right_click', 'drag'].includes(action.action);
+  const to = action.action === 'drag' ? (action.to >= 0 ? controls[action.to] : action.text) : undefined;
+  if (pointed || action.action === 'type') {
     if (!control) throw new Error(`There is no control with id ${action.id}.`);
-    if (secret(control)) throw Object.assign(new Error('That is a password field. I do not touch passwords.'), { code: 'refused' });
+    if (secret(control) || secret(to)) throw Object.assign(new Error('That is a password field. I do not touch passwords.'), { code: 'refused' });
   }
+  if (action.action === 'drag' && !to) throw new Error('There is nowhere to drag it to.');
   if (action.action === 'type' && !action.text) throw new Error('There is no text to type.');
   if (action.action === 'key' && !KEY.test(action.key)) throw new Error(`I do not press "${action.key}".`);
-  if (action.action !== 'click' && controls.some((c) => secret(c) && c.states?.includes('focused'))) {
+  if (action.action === 'scroll' && !SCROLL[action.text]) throw new Error('Scroll up, down, left, right, top or bottom.');
+  if ((action.action === 'type' || action.action === 'key') && controls.some((c) => secret(c) && c.states?.includes('focused'))) {
     throw Object.assign(new Error('A password field has the focus. I do not type there.'), { code: 'refused' });
   }
-  const what = action.action === 'click' ? `Click "${control.name}"` : action.action === 'key' ? `Press ${action.key}`
-    : `Type ${JSON.stringify(action.text.slice(0, 80))} into "${control.name}"`;
+  const q = (v) => JSON.stringify(line(v));
+  const what = action.action === 'click' ? `Click ${q(control.name)}` : action.action === 'double_click' ? `Double click ${q(control.name)}`
+    : action.action === 'right_click' ? `Right click ${q(control.name)}` : action.action === 'drag' ? `Drag ${q(control.name)} to ${to.name ? q(to.name) : `the ${line(to)}`}`
+      : action.action === 'scroll' ? `Scroll ${action.text}` : action.action === 'key' ? `Press ${action.key}`
+        // The whole text, with newlines and tabs visible: the person approves exactly what is typed.
+        : `Type ${JSON.stringify(action.text)} into ${q(control.name)}`;
   const focused = controls.find((c) => c.states?.includes('focused'));
-  const reason = needed(action, { ...seen, control: action.action === 'key' ? focused : control })
-    || (action.action === 'key' && /^(enter|return|space)$/i.test(action.key) ? needed({ action: 'click' }, { ...seen, control: focused }) : null)
-    || (confirmAll ? 'The model on this computer can be wrong, so each step needs your Yes.' : null);
-  if (reason && !await consent.ask({ action: `${what}. ${reason}`, target: control?.name || action.key, app: window.title }, signal)) {
-    return { declined: true };
+  const reason = needed(action, { window, control: action.action === 'key' ? focused : control, user })
+    || (confirmAll && action.action !== 'scroll' ? 'The model on this computer can be wrong, so each step needs your Yes.' : null);
+  if (reason) {
+    if (!await consent.ask({ action: `${what}. ${reason}`, target: control?.name || action.key, app: window.title }, signal)) return { declined: true };
+    signal?.throwIfAborted();
+    if (!await unchanged(ctx, seen, [control, typeof to === 'object' ? to : null], signal)) return STALE;
   }
   signal?.throwIfAborted();
+  let seenChange = true;
   if (action.action === 'click') {
-    await ring(ctx, control, signal, 250);
+    await mark(ctx, control.rect, signal, 250 * pace);
     await press(ctx, control, signal);
     ctx.overlay.clear();
-  } else {
+  } else if (action.action === 'type') {
     // Keys go to whatever has focus, so make sure that is still the window we looked at.
     const front = await ctx.desktop.call('window.active', { excludePid: process.pid, activate: true }, { signal });
     if (front?.id !== window.id) throw new Error('Another window came to the front, so I did not type.');
-    if (action.action === 'type') {
-      await ctx.desktop.call('control.act', { ref: control.ref, action: 'focus' }, { signal });
-      await ctx.desktop.call('input.text', { text: action.text }, { signal, timeout: 100000 });
-    } else {
-      await ctx.desktop.call('input.key', { chord: action.key }, { signal, timeout: 100000 });
-    }
-  }
-  return { done: `${what}.` };
+    await ctx.desktop.call('control.act', { ref: control.ref, action: 'focus' }, { signal });
+    await ctx.desktop.call('input.text', { text: action.text }, { signal, timeout: 100000 });
+  } else if (action.action === 'key') {
+    const front = await ctx.desktop.call('window.active', { excludePid: process.pid, activate: true }, { signal });
+    if (front?.id !== window.id) throw new Error('Another window came to the front, so I did not type.');
+    await ctx.desktop.call('input.key', { chord: action.key }, { signal, timeout: 100000 });
+  } else if (action.action === 'scroll') seenChange = await scroll(ctx, window, action.text, { signal });
+  else if (action.action === 'drag') seenChange = (await drag(ctx, window, control, to, { signal, pace })).verified;
+  else seenChange = await pointer(ctx, window, control, action.action, { signal, pace });
+  return { done: `${what}.${seenChange ? '' : ' I saw no change on screen.'}` };
 }
 
-module.exports = { openApp, calculate, execute, readText, sleep, poll, firstLine };
+module.exports = { line, unchanged, openApp, openTarget, calculate, execute, pointer, scroll, sendKey, drag, readText, sleep, poll, firstLine };

@@ -60,8 +60,64 @@ function pressRequest(text) {
   return /^\d$/.test(m[1]) ? WORDS[Number(m[1])] : m[1];
 }
 
-const VERBS = /^(?:open|launch|start|run|press|click|tap|hit|type|write|enter|select|choose|check|uncheck|toggle|scroll|close|save|delete|remove|send|submit|pay|buy|create|make|fill|search|go to|add|set|change|turn|switch|rename|copy|paste|play|pause|insert|clear|do|use)\b/;
+const SITE = /^(?:(?:https?:\/\/|www\.)\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|edu|gov|in|uk|de)(?:\/\S*)?)$/i;
+const PLACES = { home: 'HOME', downloads: 'DOWNLOAD', documents: 'DOCUMENTS', desktop: 'DESKTOP', pictures: 'PICTURES', music: 'MUSIC', videos: 'VIDEOS' };
+// Phrases that are one key chord. "save the file" -> ctrl+s.
+const CHORDS = [
+  [/^(?:go to (?:the )?)?next tab$/, 'ctrl+tab'], [/^(?:go to (?:the )?)?(?:previous|last) tab$/, 'ctrl+shift+tab'], [/^(?:open a )?new tab$/, 'ctrl+t'],
+  [/^go back$/, 'alt+left'], [/^go forward$/, 'alt+right'], [/^(?:reload|refresh)(?: (?:the )?page)?$/, 'f5'],
+  [/^copy(?: that| this| it| the selection)?$/, 'ctrl+c'], [/^paste(?: that| it| here)?$/, 'ctrl+v'], [/^cut(?: that| this| the selection)?$/, 'ctrl+x'],
+  [/^undo(?: that)?$/, 'ctrl+z'], [/^redo(?: that)?$/, 'ctrl+shift+z'], [/^select all$/, 'ctrl+a'], [/^save(?: (?:the |this )?(?:file|document))?$/, 'ctrl+s'],
+];
+const KEYNAME = /^(?:(?:(?:ctrl|shift|alt)\+){0,3}(?:enter|return|tab|escape|backspace|delete|space|home|end|left|right|up|down|pageup|pagedown|f(?:[1-9]|1[0-2]))|(?:(?:ctrl|shift|alt)\+){1,3}[a-z0-9])$/;
+const keyName = (s) => { const k = String(s).replace(/\bcontrol\b/g, 'ctrl').replace(/\bpage (up|down)\b/g, 'page$1').replace(/\s*(?:\+|\bplus\b)\s*| /g, '+'); return KEYNAME.test(k) ? k : null; };
+const bare = (s) => s.replace(/^(?:the|my|this|that|a) /, '').trim();
+
+// Requests Hands can carry out without a model. -> {kind, ...} or null.
+function instant(text) {
+  const s = clean(text);
+  const raw = String(text || '').trim().replace(/[.?!]+$/, '');
+  let m;
+  if ((m = /\b(?:open|go to|visit|browse to)\b (?:the )?(?:local )?(?:page |site |website |url |address )?(\S+)$/i.exec(raw)) && SITE.test(m[1])
+    && /^(?:(?:please|can you|could you) +)*(?:open|go to|visit|browse to)\b/i.test(raw)) return { kind: 'url', url: /^https?:/i.test(m[1]) ? m[1] : `https://${m[1]}` };
+  if ((m = /^(?:open|show)(?: me)? (?:the |my )?(?:folder |directory )?((?:~|\/)\S*)$/i.exec(raw))) return { kind: 'folder', path: m[1] };
+  if ((m = /^(?:open|show)(?: me)? (.+?) (?:folder|directory)$/.exec(s))) {
+    const name = bare(m[1]);
+    return PLACES[name] ? { kind: 'folder', place: PLACES[name] } : { kind: 'double_click', name };
+  }
+  if ((m = /^scroll(?: (?:the )?(?:page|window))?(?: (?:all the way )?(?:to (?:the )?)?)?(up|down|left|right|top|bottom)( a (?:bit|little)| slightly)?$/.exec(s))) return { kind: 'scroll', direction: m[1], little: !!m[2] };
+  if ((m = /^(double|right)[ -]?click(?: on)? (.+?)(?: (?:folder|file|icon|button))?$/.exec(s))) return { kind: `${m[1]}_click`, name: bare(m[2]) };
+  if ((m = /^drag (.+?) (?:to|onto|into|towards) (.+?)$/.exec(s))) {
+    const to = bare(m[2]).replace(/(?: (?:folder|side))$/, '');
+    const way = /^(left|right|up|down)$/.exec(to);
+    return { kind: 'drag', name: bare(m[1]), to: way ? null : to, direction: way?.[1] };
+  }
+  for (const [re, chord] of CHORDS) if (re.test(s)) return { kind: 'key', chord };
+  if ((m = /^(?:close|quit|exit)(?: (.+))?$/.exec(s))) {
+    const what = bare(m[1] || 'window');
+    if (/^(?:current )?tab$/.test(what)) return { kind: 'close', chord: 'ctrl+w' };
+    if (/^(?:current )?(?:window|dialog)$/.test(what)) return { kind: 'close', chord: 'alt+f4' };
+    if (/^(?:drawings?|marks?|panel)$/.test(what)) return null;
+    const quit = !s.startsWith('close');
+    const name = /^(?:app|application|program)$/.test(what) ? '' : what.replace(/ (?:window|app)$/, '');
+    return { kind: 'close', chord: quit ? 'ctrl+q' : 'alt+f4', name };
+  }
+  if ((m = /^(switch(?: over)? to|go to|bring up|bring|focus(?: on)?|raise) (.+?)(?: window| app)?(?: to the front| forward)?$/.exec(s))) {
+    return { kind: 'switch', name: bare(m[2]), strict: !/^go to/.test(m[1]) };
+  }
+  if ((m = /^(?:press|hit) (?:the )?(.+?)(?: key)?$/.exec(s)) && keyName(m[1])) return { kind: 'press', chord: keyName(m[1]) };
+  return null;
+}
+
+// "make this more polite" -> the instruction, for the selected text.
+function rewriteRequest(text) {
+  const s = clean(text);
+  const target = '(?:this|that|it|the selection|the selected text|my selection)';
+  return new RegExp(`^(?:make ${target} (?:sound )?\\S.*|(?:rewrite|rephrase|reword|proofread|shorten|summari[sz]e and replace)(?: ${target}\\b.*)?|fix (?:the )?(?:grammar|spelling|typos)(?: (?:in|of) ${target})?|translate ${target} (?:in)?to .+)$`).test(s) ? String(text).trim() : null;
+}
+
+const VERBS = /^(?:open|launch|start|run|press|click|tap|hit|type|write|enter|select|choose|check|uncheck|toggle|scroll|close|save|delete|remove|send|submit|pay|buy|create|make|fill|search|go to|switch|bring|focus|raise|drag|double[ -]?click|right[ -]?click|quit|exit|visit|browse|cut|undo|redo|reload|refresh|add|set|change|turn|switch|rename|copy|paste|play|pause|insert|clear|do|use)\b/;
 // Questions about where or how stay with the guide, which only points.
 const isAction = (text) => VERBS.test(clean(text)) && !/^clear( (the )?(drawings?|marks?|screen))?$/.test(clean(text));
 
-module.exports = { arithmetic, openRequest, pressRequest, isAction, clean };
+module.exports = { arithmetic, openRequest, pressRequest, instant, rewriteRequest, isAction, clean };

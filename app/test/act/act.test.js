@@ -38,6 +38,8 @@ function calc(wrong) {
     controls: async () => names.map((name) => ({ ref: name, name, role: 'button' })),
     async call(method, p) {
       if (method === 'text') return { text: `${shown}\nNORM` };
+      if (method === 'window.activate') return {};
+      if (method === 'window.active') return { id: 'w' };
       const i = names.indexOf(p.ref);
       if (p.ref === 'All clear') shown = '';
       else if (p.ref === 'Equals') shown = wrong ?? String(shown.split('+').reduce((a, b) => a + Number(b), 0));
@@ -61,7 +63,7 @@ const window = { id: 'w', title: 'Fixture' };
 function fixture(controls, screen = () => '') {
   const calls = [];
   return {
-    calls, activeWindow: async () => window, controls: async () => controls,
+    calls, activeWindow: async () => window, windows: async () => [window], controls: async () => controls,
     async call(method, p) { if (method === 'text') return { text: screen(calls) }; calls.push([method, p]); return method === 'window.active' ? window : {}; },
   };
 }
@@ -94,7 +96,7 @@ const scripted = (replies, local = false) => ({ info: () => ({ local }), stream:
 
 test('agent verifies done, stops at the limit and aborts', async () => {
   const desktop = () => fixture([{ ref: 'a', name: 'Go', role: 'push button' }], (c) => (c.some(([m]) => m === 'control.act') ? 'Saved ok' : ''));
-  const go = (replies, opts) => agent.run({ desktop: desktop(), overlay, ai: scripted(replies), log() {} }, 'g', { settle: 0, ...opts });
+  const go = (replies, opts) => agent.run({ desktop: desktop(), overlay, ai: scripted(replies), log() {} }, 'go until Saved ok', { settle: 0, consent: { ask: async () => true }, ...opts });
   const click = { action: 'click', id: 0 };
   assert.strictEqual((await go([click, { action: 'done', expect: 'Saved ok' }])).verified, true);
   assert.strictEqual((await go([click, { action: 'done', expect: 'Go' }])).verified, false);
@@ -103,4 +105,83 @@ test('agent verifies done, stops at the limit and aborts', async () => {
   const stop = new AbortController();
   stop.abort();
   await assert.rejects(go([click], { signal: stop.signal }), { name: 'AbortError' });
+});
+
+const instant = require('../../act/instant');
+const { rewrite } = require('../../main/features/rewrite');
+
+test('instant requests are understood without a model', () => {
+  const kind = (t) => rules.instant(t)?.kind;
+  for (const [t, k] of [['scroll down', 'scroll'], ['next tab', 'key'], ['close this tab', 'close'], ['quit the editor', 'close'], ['switch to the text editor', 'switch'],
+    ['open the local page http://127.0.0.1:8000/two', 'url'], ['open the Downloads folder', 'folder'], ['double click the Reports folder', 'double_click'],
+    ['right click the file', 'right_click'], ['drag the slider to the right', 'drag'], ['press enter', 'press']]) assert.strictEqual(kind(t), k, t);
+  for (const t of ['open calculator', 'open notes.txt', 'type hello', 'where is the save button', 'clear the drawings']) assert.strictEqual(rules.instant(t), null, t);
+  assert.ok(rules.rewriteRequest('make this more polite'));
+  assert.ok(!rules.rewriteRequest('make a folder called Reports'));
+});
+
+// A window that changes when input reaches it.
+function screenWorld(controls = []) {
+  const sent = [];
+  const win = { id: 'w', title: 'Doc', app: 'fixture', pid: 1 };
+  let version = 0;
+  const desktop = {
+    activeWindow: async () => win, windows: async () => [win], controls: async () => controls,
+    async call(method, p) {
+      if (method === 'text') return { text: `v${version}` };
+      if (method === 'window.active') return win;
+      sent.push(p.chord || p.button || method);
+      if (method.startsWith('input.')) version++;
+      return {};
+    },
+  };
+  return { sent, desktop, overlay, win };
+}
+
+test('scroll, mouse, keys and close are sent and checked on screen', async () => {
+  const card = [];
+  const consent = { ask: async (c) => { card.push(c.action); return false; } };
+  const w = screenWorld([{ ref: 'f', name: 'Reports', role: 'list item', rect: { x: 10, y: 10, w: 20, h: 20 } }]);
+  const go = (t) => instant.run(w, rules.instant(t), { consent, pace: 0 });
+  for (const t of ['scroll down', 'next tab', 'double click the Reports folder', 'right click Reports']) assert.strictEqual((await go(t)).verified, true, t);
+  assert.deepStrictEqual(w.sent.filter((s) => s !== 'window.activate'), ['pagedown', 'ctrl+tab', 'left', 'left', 'right']);
+  w.sent.length = 0;
+  for (const t of ['close this tab', 'quit the app', 'close the window']) assert.match((await go(t)).instruction, /did not approve/, t);
+  assert.deepStrictEqual([card.length, w.sent], [3, []]);
+});
+
+test('dragging without a drag primitive says so', async () => {
+  const w = screenWorld([{ ref: 'a', name: 'a.txt', role: 'list item', rect: { x: 1, y: 1, w: 5, h: 5 } }, { ref: 'b', name: 'Box', role: 'list item', rect: { x: 9, y: 9, w: 5, h: 5 } }]);
+  w.desktop.call = ((call) => async (m, p) => { if (m === 'input.drag') throw Object.assign(new Error('x'), { code: 'unsupported' }); return call(m, p); })(w.desktop.call);
+  await assert.rejects(instant.run(w, rules.instant('drag a.txt onto Box'), { consent: { ask: async () => true }, pace: 0 }), /no drag function/);
+});
+
+test('rewrite pastes over the selection and gives the clipboard back', async () => {
+  let clip = 'mine', doc = 'gimme that';
+  const clipboard = {
+    readText: () => clip, readHTML: () => '', readRTF: () => '', readImage: () => null,
+    clear: () => { clip = ''; }, writeText: (t) => { clip = t; }, write: (d) => { clip = d.text; },
+  };
+  const win = { id: 'w', title: 'Doc' };
+  const ctx = {
+    clipboard, ai: { stream: async () => 'Could I have that, please?' },
+    desktop: { activeWindow: async () => win, async call(m, p) {
+      if (m === 'window.active') return win;
+      if (m === 'text') return { text: doc };
+      if (p.chord === 'ctrl+c') clip = doc; else doc = clip;
+      return {};
+    } },
+  };
+  const r = await rewrite(ctx, 'make this more polite', { step() {} });
+  assert.deepStrictEqual([r.verified, doc, clip], [true, 'Could I have that, please?', 'mine']);
+});
+
+test('a folder or address counts as open only when a window shows it', async () => {
+  const { openTarget } = require('../../act/actions');
+  let windows = [];
+  const ctx = { desktop: { windows: async () => windows, call: async () => windows[0] } };
+  const ok = await openTarget(ctx, 'http://127.0.0.1:9/two', { open: async () => { windows = [{ id: 'b', title: 'Page two', pid: 1 }]; } });
+  assert.strictEqual(ok.verified, true);
+  assert.strictEqual((await openTarget(ctx, '/tmp', { open: async () => {}, timeout: 0 })).verified, false);
+  await assert.rejects(openTarget(ctx, 'file:///etc/passwd', {}), /not a web address/);
 });
