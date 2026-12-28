@@ -85,7 +85,7 @@ DESCRIBE = """const describe = (w) => ({id: String(w.internalId), pid: w.pid, ti
 def _query(exclude_pid, activate):
     """Returns normal windows, bottom to top. With activate, raises the topmost one."""
     return _run(DESCRIBE + f"""
-const list = workspace.stackingOrder.filter((w) => (w.normalWindow || w.dialog) && !w.minimized && w.pid !== excludePid);
+const list = workspace.stackingOrder.filter((w) => !w.deleted && (w.normalWindow || w.dialog) && !w.minimized && w.pid !== excludePid);
 if ({'true' if activate else 'false'} && list.length) workspace.activeWindow = list[list.length - 1];
 reply(list.map(describe));""", exclude_pid)
 
@@ -95,7 +95,7 @@ def scene():
     return _run(DESCRIBE + """
 const g = workspace.virtualScreenGeometry;
 reply({screen: {x: g.x, y: g.y, w: g.width, h: g.height},
-  windows: workspace.stackingOrder.filter((w) => !w.minimized && !w.desktopWindow).map(describe)});""")
+  windows: workspace.stackingOrder.filter((w) => !w.deleted && !w.minimized && !w.desktopWindow).map(describe)});""")
 
 
 def cursor_position(_params):
