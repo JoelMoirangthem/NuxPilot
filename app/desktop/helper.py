@@ -26,6 +26,7 @@ def reply(line):
     try:
         request = json.loads(line)
         ident = request.get("id")
+        h_input.current = ident if isinstance(ident, int) else 0
         fn = METHODS.get(request.get("method"))
         if fn is None:
             raise Unsupported(f"{request.get('method')} is not available")
@@ -44,6 +45,15 @@ def main():
 
     def read():
         for line in sys.stdin:
+            # Stop cannot wait in the queue behind the request it is meant to stop.
+            if '"input.cancel"' in line:
+                try:
+                    message = json.loads(line)
+                    if message.get("method") == "input.cancel":
+                        h_input.cancel(message["params"]["upTo"])
+                        continue
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    pass
             lines.put(line)
             context.wakeup()
         lines.put(None)

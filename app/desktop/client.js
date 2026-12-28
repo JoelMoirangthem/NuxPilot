@@ -46,7 +46,11 @@ module.exports = function createDesktop({ log = () => {}, helper = path.join(__d
       const id = ++nextId;
       const done = (fn) => (value) => { clearTimeout(timer); signal?.removeEventListener('abort', abort); pending.delete(id); fn(value); };
       const p = { resolve: done(resolve), reject: done(reject) };
-      const abort = () => p.reject(signal.reason);
+      // The helper must drop what it has queued, or it types after Stop once a dialog closes.
+      const abort = () => {
+        if (method.startsWith('input.')) child?.stdin.write(JSON.stringify({ method: 'input.cancel', params: { upTo: id } }) + '\n');
+        p.reject(signal.reason);
+      };
       const timer = setTimeout(() => {
         p.reject(new Error(`Desktop helper timed out on ${method}.`));
         child?.kill(); // it handles one request at a time, so a stuck one blocks the rest

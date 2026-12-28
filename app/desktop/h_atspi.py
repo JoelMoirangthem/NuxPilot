@@ -16,8 +16,8 @@ STATES = ("enabled", "sensitive", "focused", "focusable", "checked", "selected",
 PASSWORD = "password text"
 
 
-def toplevels(window):
-    """[(index, node)] for the window's AT-SPI frame: title matches, else all of that process."""
+def frames(window):
+    """[(index, node)] for every top-level window of the window's process."""
     desktop = Atspi.get_desktop(0)
     for i in range(desktop.get_child_count()):
         app = desktop.get_child_at_index(i)
@@ -25,11 +25,37 @@ def toplevels(window):
             if app and app.get_process_id() == window["pid"]:
                 app.clear_cache()
                 found = [(j, app.get_child_at_index(j)) for j in range(app.get_child_count())]
-                found = [(j, w) for j, w in found if w]
-                return [(j, w) for j, w in found if w.get_name() == window.get("title")] or found
+                return [(j, w) for j, w in found if w]
         except GLib.Error:
             continue
     return []
+
+
+def toplevels(window):
+    """Title matches, else all of the process. For safety checks, where more is safer."""
+    found = frames(window)
+    return [(j, w) for j, w in found if w.get_name() == window.get("title")] or found
+
+
+def _size_matches(node, rect):
+    try:
+        r = node.get_component_iface().get_extents(Atspi.CoordType.WINDOW)
+        return abs(r.width - rect["w"]) <= 2 and abs(r.height - rect["h"]) <= 2
+    except (GLib.Error, AttributeError, KeyError):
+        return False
+
+
+def targeted(window):
+    """[(index, node)] of the one window asked for, or [] when it cannot be told apart from a
+    sibling. Reads never fall back to the app's other windows."""
+    found = frames(window)
+    titles = {window.get("title"), re.sub(r" <\d+>$", "", window.get("title") or "")}
+    pool = [(j, w) for j, w in found if w.get_name() in titles] or found
+    for test in (lambda w: _size_matches(w, window.get("rect") or {}),
+                 lambda w: w.get_state_set().contains(Atspi.StateType.ACTIVE)):
+        if len(pool) > 1:
+            pool = [(j, w) for j, w in pool if test(w)] or pool
+    return pool if len(pool) == 1 else []
 
 
 def walk(node, path, visit, depth=0, budget=None):
@@ -89,7 +115,7 @@ def controls(params):
                 "sensitive": role == PASSWORD,
             })
 
-    for index, top in toplevels(window)[:1]:
+    for index, top in targeted(window):
         walk(top, str(index), visit)
     return out
 
@@ -115,10 +141,10 @@ def text(params):
             parts.append(value)
             size += len(value) + 1
 
-    tops = toplevels(window)
+    tops = targeted(window)
     if not tops:
         raise RuntimeError("This window does not expose its text")
-    complete = all([walk(top, str(i), visit) for i, top in tops[:1]])
+    complete = all([walk(top, str(i), visit) for i, top in tops])
     joined = "\n".join(parts)
     return {"text": joined[:20000], "truncated": not complete or len(joined) > 20000}
 
@@ -148,7 +174,7 @@ def focused_is_password(window):
         if role == PASSWORD and state.contains(Atspi.StateType.FOCUSED):
             found.append(True)
 
-    for index, top in toplevels(window):
+    for index, top in frames(window):
         walk(top, str(index), visit)
     return bool(found)
 

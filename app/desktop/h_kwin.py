@@ -98,6 +98,19 @@ reply({screen: {x: g.x, y: g.y, w: g.width, h: g.height},
   windows: workspace.stackingOrder.filter((w) => !w.deleted && !w.minimized && !w.desktopWindow).map(describe)});""")
 
 
+def activate(params):
+    """Raises the window with this id. -> {ok}"""
+    return {"ok": _run(f"""
+const w = workspace.stackingOrder.find((x) => String(x.internalId) === {json.dumps(str(params.get("id")))});
+if (w) workspace.activeWindow = w;
+reply(!!w);""")}
+
+
+def every_window(_params):
+    """Every visible window, popups and click-through ones included."""
+    return scene()["windows"]
+
+
 def cursor_position(_params):
     return _run("reply({x: Math.round(workspace.cursorPos.x), y: Math.round(workspace.cursorPos.y)});")
 
@@ -159,4 +172,4 @@ def window_active(params):
 
 
 METHODS = {"window.list": window_list, "window.active": window_active,
-           "window.watch": watch, "cursor.position": cursor_position}
+           "window.watch": watch, "window.activate": activate, "window.scene": every_window, "cursor.position": cursor_position}

@@ -19,6 +19,18 @@ NAMED = {"enter": 0xFF0D, "return": 0xFF0D, "tab": 0xFF09, "escape": 0xFF1B, "es
          "ctrl": 0xFFE3, "shift": 0xFFE1, "alt": 0xFFE9, "meta": 0xFFEB,
          **{f"f{i}": 0xFFBD + i for i in range(1, 13)}}
 _session = None  # (handle, streams)
+# Stop: the reader thread raises `cancelled` while a request is still waiting or typing.
+current, cancelled = 0, 0  # id of the request being served; ids up to `cancelled` are dead
+
+
+def cancel(up_to):
+    global cancelled
+    cancelled = max(cancelled, int(up_to))
+
+
+def _check():
+    if current and current <= cancelled:
+        raise Refused("Stopped")
 
 
 def token_file():
@@ -61,11 +73,11 @@ def _request(iface, method, signature, args, options, wait):
         _call(iface, method, signature, (*args, {**options, "handle_token": GLib.Variant("s", token)}))
         context, end = GLib.MainContext.default(), time.monotonic() + wait
         while not answer:
+            if current and current <= cancelled:
+                _call_close(path)
+                _check()
             if time.monotonic() > end:
-                try:
-                    _call("org.freedesktop.portal.Request", "Close", None, None, path)  # closes the dialog
-                except GLib.Error:
-                    pass
+                _call_close(path)
                 raise RuntimeError("Nobody answered the permission dialog")
             if not context.iteration(False):
                 time.sleep(0.01)
@@ -75,6 +87,13 @@ def _request(iface, method, signature, args, options, wait):
     if code != 0:
         raise RuntimeError("Permission to control the pointer and keyboard was not given")
     return results
+
+
+def _call_close(path):
+    try:
+        _call("org.freedesktop.portal.Request", "Close", None, None, path)  # closes the dialog
+    except GLib.Error:
+        pass
 
 
 def _closed(*_args):
@@ -150,10 +169,28 @@ def _guard_password():
         raise Refused("NuxPilot does not type into password fields")
 
 
+def _ready():
+    """Opens the session. A queued request that was stopped, or whose window lost the front
+    while the permission dialog was up, sends nothing."""
+    _check()
+    opening = _session is None
+    front = h_kwin.window_active({}) if opening else None
+    session()
+    _check()
+    if front:
+        for _ in range(20):  # the dialog takes a moment to hand focus back
+            now = h_kwin.window_active({})
+            if now and now["id"] == front["id"]:
+                return
+            time.sleep(0.05)
+        raise Refused("The front window changed while waiting for permission, so nothing was sent")
+
+
 def pointer(params):
     x, y, button = params.get("x"), params.get("y"), params.get("button", "left")
     if not all(isinstance(v, (int, float)) for v in (x, y)) or button not in BUTTONS:
         raise ValueError("input.pointer needs numbers x, y and button left, right, middle or none")
+    _ready()
     for node, info in session()[1]:
         left, top = info.get("position", (0, 0))
         width, height = info.get("size", (0, 0))
@@ -171,8 +208,9 @@ def pointer(params):
 
 def key(params):
     keys = chord_keys(params.get("chord"))
-    session()
+    _ready()
     _guard_password()
+    _check()
     _press(keys)
     return {"ok": True}
 
@@ -182,11 +220,16 @@ def text(params):
     if not isinstance(value, str) or not value or len(value) > 2000:
         raise ValueError("input.text needs 1 to 2000 characters")
     keys = [keysym(c) for c in value]
-    session()
+    _ready()
     _guard_password()
-    for symbol in keys:
+    for i, symbol in enumerate(keys):
+        _check()
         _press([symbol])
         time.sleep(0.005)
+        if symbol in (NAMED["tab"], NAMED["enter"]):  # these can move the focus
+            time.sleep(0.15)
+            if i + 1 < len(keys):
+                _guard_password()
     return {"ok": True}
 
 
