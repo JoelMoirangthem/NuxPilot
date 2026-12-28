@@ -38,7 +38,8 @@ module.exports = function createDesktop({ log = () => {}, helper = path.join(__d
     return c;
   }
 
-  function call(method, params = {}, { signal, timeout = 20000 } = {}) {
+  // The first input call may wait for the user to answer the portal's permission dialog.
+  function send(method, params = {}, { signal, timeout = method.startsWith('input.') ? 130000 : 20000 } = {}) {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(signal.reason);
       child ||= start();
@@ -56,9 +57,24 @@ module.exports = function createDesktop({ log = () => {}, helper = path.join(__d
     });
   }
 
+  // Text goes in short pieces so that Stop takes effect while typing.
+  async function call(method, params = {}, options = {}) {
+    const chars = method === 'input.text' && typeof params.text === 'string' ? [...params.text] : [];
+    if (chars.length <= 20) return send(method, params, options);
+    let result;
+    for (let i = 0; i < chars.length; i += 20) {
+      options.signal?.throwIfAborted();
+      result = await send(method, { ...params, text: chars.slice(i, i + 20).join('') }, options);
+    }
+    return result;
+  }
+
   return {
     call,
-    on(event, fn) { listeners.set(event, [...(listeners.get(event) || []), fn]); },
+    on(event, fn) {
+      listeners.set(event, [...(listeners.get(event) || []), fn]);
+      if (event === 'window.changed') call('window.watch').catch((e) => log('helper', e.message));
+    },
     activeWindow: (params) => call('window.active', params),
     windows: (params) => call('window.list', params),
     controls: (window) => call('controls', { window }),

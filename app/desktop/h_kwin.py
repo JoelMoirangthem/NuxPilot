@@ -7,7 +7,7 @@ import time
 
 from gi.repository import Gio, GLib
 
-from h_common import unsupported
+from h_common import emit
 
 PATH, IFACE = "/org/nuslinux/Helper", "org.nuslinux.Helper"
 XML = f"""<node><interface name="{IFACE}"><method name="Windows">
@@ -37,6 +37,8 @@ def _on_call(_conn, sender, _path, _iface, _method, params, invocation):
     # Only KWin, answering a request we are waiting on.
     if sender == owner and token in _replies:
         _replies[token] = payload
+    elif sender == owner and token == "watch" and _watching:
+        emit("window.changed", json.loads(payload))
     invocation.return_value(None)
 
 
@@ -44,21 +46,19 @@ def _scripting(method, args=None):
     return _dbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", method, args)
 
 
-def _query(exclude_pid, activate):
-    """Returns normal windows, bottom to top. With activate, raises the topmost one."""
+def _run(body, exclude_pid=-1):
+    """Runs a one-off KWin script; body calls reply(value)."""
     connection = bus()
     token = "nus-" + secrets.token_hex(12)
     script = f"""
-const list = workspace.stackingOrder.filter((w) => (w.normalWindow || w.dialog) && !w.minimized && w.pid !== {int(exclude_pid)});
-if ({'true' if activate else 'false'} && list.length) workspace.activeWindow = list[list.length - 1];
-callDBus({json.dumps(connection.get_unique_name())}, "{PATH}", "{IFACE}", "Windows", "{token}", JSON.stringify(list.map((w) => ({{
-  id: String(w.internalId), pid: w.pid, title: w.caption, app: String(w.resourceClass), active: w === workspace.activeWindow,
-  rect: {{x: w.clientGeometry.x, y: w.clientGeometry.y, w: w.clientGeometry.width, h: w.clientGeometry.height}}}}))));
+const reply = (v) => callDBus({json.dumps(connection.get_unique_name())}, "{PATH}", "{IFACE}", "Windows", "{token}", JSON.stringify(v));
+const excludePid = {int(exclude_pid)};
+{body}
 """
     _replies[token] = None
     try:
         with tempfile.TemporaryDirectory(prefix="nus-") as folder:
-            file = os.path.join(folder, "windows.js")
+            file = os.path.join(folder, "query.js")
             with open(file, "w") as out:
                 out.write(script)
             _scripting("loadScript", GLib.Variant("(ss)", (file, token)))
@@ -75,6 +75,69 @@ callDBus({json.dumps(connection.get_unique_name())}, "{PATH}", "{IFACE}", "Windo
                 _scripting("unloadScript", GLib.Variant("(s)", (token,)))
     finally:
         _replies.pop(token, None)
+
+
+DESCRIBE = """const describe = (w) => ({id: String(w.internalId), pid: w.pid, title: w.caption, app: String(w.resourceClass),
+  active: w === workspace.activeWindow,
+  rect: {x: w.clientGeometry.x, y: w.clientGeometry.y, w: w.clientGeometry.width, h: w.clientGeometry.height}});"""
+
+
+def _query(exclude_pid, activate):
+    """Returns normal windows, bottom to top. With activate, raises the topmost one."""
+    return _run(DESCRIBE + f"""
+const list = workspace.stackingOrder.filter((w) => (w.normalWindow || w.dialog) && !w.minimized && w.pid !== excludePid);
+if ({'true' if activate else 'false'} && list.length) workspace.activeWindow = list[list.length - 1];
+reply(list.map(describe));""", exclude_pid)
+
+
+def scene():
+    """For capture: every visible window bottom to top (docks and popups too) and the screen area."""
+    return _run(DESCRIBE + """
+const g = workspace.virtualScreenGeometry;
+reply({screen: {x: g.x, y: g.y, w: g.width, h: g.height},
+  windows: workspace.stackingOrder.filter((w) => !w.minimized && !w.desktopWindow).map(describe)});""")
+
+
+def cursor_position(_params):
+    return _run("reply({x: Math.round(workspace.cursorPos.x), y: Math.round(workspace.cursorPos.y)});")
+
+
+WATCH = "nuxpilot-watch"  # fixed, so a script left by a killed helper is replaced
+_watching = False
+
+
+def watch(_params):
+    """Emits window.changed when windows are activated, added, removed, moved or resized."""
+    global _watching
+    if _watching:
+        return {"ok": True}
+    connection = bus()
+    script = DESCRIBE + f"""
+const tell = () => {{
+  const w = workspace.activeWindow;
+  callDBus({json.dumps(connection.get_unique_name())}, "{PATH}", "{IFACE}", "Windows", "watch", JSON.stringify(w ? describe(w) : null));
+}};
+const hook = (w) => w.frameGeometryChanged.connect(tell);
+workspace.stackingOrder.forEach(hook);
+workspace.windowAdded.connect((w) => {{ hook(w); tell(); }});
+workspace.windowRemoved.connect(tell);
+workspace.windowActivated.connect(tell);
+"""
+    _scripting("unloadScript", GLib.Variant("(s)", (WATCH,)))
+    with tempfile.TemporaryDirectory(prefix="nus-") as folder:
+        file = os.path.join(folder, "watch.js")
+        with open(file, "w") as out:
+            out.write(script)
+        _scripting("loadScript", GLib.Variant("(ss)", (file, WATCH)))
+        _scripting("start")
+        time.sleep(0.2)  # KWin reads the file asynchronously
+    _watching = True
+    return {"ok": True}
+
+
+def cleanup():
+    if _watching:
+        _scripting("unloadScript", GLib.Variant("(s)", (WATCH,)))
 
 
 def _public(window):
@@ -96,4 +159,4 @@ def window_active(params):
 
 
 METHODS = {"window.list": window_list, "window.active": window_active,
-           "cursor.position": unsupported("cursor.position")}
+           "window.watch": watch, "cursor.position": cursor_position}

@@ -6,6 +6,10 @@ class Unsupported(Exception):
     pass
 
 
+class Refused(Exception):
+    """A safety rule, not a failure: error code 'refused'."""
+
+
 def write(message):
     sys.stdout.write(json.dumps(message) + "\n")
     sys.stdout.flush()
@@ -13,9 +17,3 @@ def write(message):
 
 def emit(event, data=None):
     write({"event": event, "data": data})
-
-
-def unsupported(name):
-    def fn(_params):
-        raise Unsupported(f"{name} is not available yet")
-    return fn

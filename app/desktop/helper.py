@@ -3,12 +3,13 @@
 event {event, data}. Each h_*.py exports METHODS = {name: fn(params)}. Owned by WP D."""
 import json
 import queue
+import signal
 import sys
 import threading
 
 from gi.repository import GLib
 
-from h_common import Unsupported, write
+from h_common import Refused, Unsupported, write
 import h_atspi
 import h_capture
 import h_input
@@ -31,6 +32,8 @@ def reply(line):
         write({"id": ident, "result": fn(request.get("params") or {})})
     except Unsupported as e:
         write({"id": ident, "error": {"code": "unsupported", "message": str(e)}})
+    except Refused as e:
+        write({"id": ident, "error": {"code": "refused", "message": str(e)}})
     except Exception as e:  # one bad request must not end the helper
         write({"id": ident, "error": {"code": "failed", "message": str(e)}})
 
@@ -46,15 +49,27 @@ def main():
         lines.put(None)
         context.wakeup()
 
+    def stop(*_args):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
     threading.Thread(target=read, daemon=True).start()
     # Requests run here, one at a time, never from inside a callback.
-    while True:
-        while lines.empty():
-            context.iteration(True)
-        line = lines.get()
-        if line is None:
-            return  # parent went away
-        reply(line)
+    try:
+        while True:
+            while lines.empty():
+                context.iteration(True)
+            line = lines.get()
+            if line is None:
+                return  # parent went away
+            reply(line)
+    finally:
+        for module in (h_portal, h_kwin, h_input):
+            try:
+                module.cleanup()
+            except Exception as e:
+                print(f"cleanup: {e}", file=sys.stderr)
 
 
 if __name__ == "__main__":
