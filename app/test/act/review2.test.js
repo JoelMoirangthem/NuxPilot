@@ -105,3 +105,13 @@ test('7: copied files on the clipboard are left alone', async () => {
   assert.match((await e.run()).instruction, /could not put back/);
   assert.deepStrictEqual([e.keys, e.clip()], [[], 'old']);
 });
+
+test('10: scrolling sends no keys while a value control has the focus', async () => {
+  const instant = require('../../act/instant');
+  for (const role of ['combo box', 'spin button', 'slider']) {
+    const keys = [], d = still([{ ref: 'z', name: 'Zoom', role, states: ['focused'] }], keys);
+    const r = await instant.run({ desktop: d, overlay }, { kind: 'scroll', direction: 'down', little: true }, { apps: [] });
+    assert.match(r.instruction, /change its value/);
+    assert.deepStrictEqual(keys, [], role);
+  }
+});

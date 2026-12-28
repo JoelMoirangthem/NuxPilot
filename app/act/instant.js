@@ -75,7 +75,9 @@ async function run(ctx, r, { signal, consent, pace = 1, apps = catalog.load(), .
 
   const window = await frontWindow(ctx);
   if (r.kind === 'scroll') {
-    const moved = await scroll(ctx, window, r.direction, { signal, little: r.little });
+    let moved;
+    try { moved = await scroll(ctx, window, r.direction, { signal, little: r.little }); }
+    catch (e) { if (e.code !== 'focus') throw e; return result(e.message, false); }
     return seen(moved, `Scrolled ${r.direction} in "${window.title}".`);
   }
   if (r.kind === 'key' || r.kind === 'press') {

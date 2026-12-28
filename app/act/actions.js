@@ -162,8 +162,12 @@ async function sendKey(ctx, window, chord, { signal, times = 1, wait = 2000 }) {
   return !!await changed(ctx, window, before, signal, wait);
 }
 
-const scroll = (ctx, window, direction, { signal, little } = {}) => (little && /^(up|down)$/.test(direction)
-  ? sendKey(ctx, window, direction, { signal, times: 4 }) : sendKey(ctx, window, SCROLL[direction], { signal }));
+// Scrolling is done with keys, which change the value of some controls instead of moving the page.
+async function scroll(ctx, window, direction, { signal, little } = {}) {
+  const held = (await ctx.desktop.controls(window)).find((c) => c.states?.includes('focused') && /^(combo box|spin button|slider)$/i.test(c.role));
+  if (held) throw Object.assign(new Error(`"${held.name}" has the focus and scroll keys would change its value. Click the page first.`), { code: 'focus' });
+  return little && /^(up|down)$/.test(direction) ? sendKey(ctx, window, direction, { signal, times: 4 }) : sendKey(ctx, window, SCROLL[direction], { signal });
+}
 
 // from: a control. to: a control, or a direction for a slider.
 async function drag(ctx, window, from, to, { signal, pace = 1 }) {
