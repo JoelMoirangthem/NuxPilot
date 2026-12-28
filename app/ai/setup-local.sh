@@ -16,19 +16,20 @@ fetch "https://github.com/ggml-org/llama.cpp/releases/download/$tag/llama-$tag-b
   f7314b66fe1cdc0493b0fdd0eaac72dabca5226d16e442d544f969579c786de4
 rm -rf llama; mkdir llama; tar -xzf llama.tar.gz -C llama --strip-components=1
 
+# Checksums are pinned here, not fetched from the download host.
 repo=unsloth/Qwen3.5-0.8B-GGUF
+rev=6ab461498e2023f6e3c1baea90a8f0fe38ab64d0
 file=Qwen3.5-0.8B-Q4_K_M.gguf
-sha=$(curl -fsSL "https://huggingface.co/api/models/$repo/tree/main" |
-  python3 -c 'import sys,json; print(next(f["lfs"]["oid"] for f in json.load(sys.stdin) if f["path"]==sys.argv[1]))' "$file")
-fetch "https://huggingface.co/$repo/resolve/main/$file" qwen.gguf "$sha"
+fetch "https://huggingface.co/$repo/resolve/$rev/$file" qwen.gguf \
+  bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517
 wtag=b5907
 fetch "https://github.com/ggml-org/whisper.cpp/releases/download/$wtag/whisper-bin-ubuntu-x64.tar.gz" whisper.tar.gz \
   a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd
 rm -rf whisper; mkdir whisper; tar -xzf whisper.tar.gz -C whisper --strip-components=1
 
 repo=ggerganov/whisper.cpp
+rev=5359861c739e955e79d9a303bcbc70fb988958b1
 file=ggml-base.en-q5_1.bin
-sha=$(curl -fsSL "https://huggingface.co/api/models/$repo/tree/main" |
-  python3 -c 'import sys,json; print(next(f["lfs"]["oid"] for f in json.load(sys.stdin) if f["path"]==sys.argv[1]))' "$file")
-fetch "https://huggingface.co/$repo/resolve/main/$file" whisper.bin "$sha"
+fetch "https://huggingface.co/$repo/resolve/$rev/$file" whisper.bin \
+  4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f
 echo "Local AI and voice are ready."

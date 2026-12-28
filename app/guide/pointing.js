@@ -1,4 +1,5 @@
-// One step of guidance. Adapted from NŪS companion/src/guide/pointing.js (MIT, see LICENSE.nus).
+// One step of guidance. Adapted from NŪS companion/src/guide/pointing.js (Apache-2.0, see
+// ../THIRD-PARTY.md). Modified: rewritten for a name-only pick from a Linux control list.
 'use strict';
 
 const SYSTEM = `You pick which control the user should click in a desktop app.

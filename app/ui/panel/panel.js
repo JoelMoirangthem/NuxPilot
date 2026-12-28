@@ -35,18 +35,18 @@ async function run(button, label, fn) {
 }
 const fields = () => ({ provider: $('provider').value, key: $('key').value.trim(), url: $('url').value.trim() });
 
-$('askform').onsubmit = (e) => { e.preventDefault(); run(e, 'Looking...', () => window.nus.ask({ goal: $('goal').value })); };
-$('next').onclick = () => run($('next'), 'Looking...', () => window.nus.next());
-$('stop').onclick = async () => { await window.nus.stop(); $('answer').textContent = ''; };
-$('provider').onchange = async () => { $('key').value = ''; render(await window.nus.save({ provider: $('provider').value, url: $('url').value })); };
-$('model').onchange = async () => render({ ...await window.nus.save({ ...fields(), model: $('model').value }), models: state.models });
-$('keypage').onclick = () => window.nus.keypage({ provider: $('provider').value });
+$('askform').onsubmit = (e) => { e.preventDefault(); run(e, 'Looking...', () => window.app.invoke('ask', { text: $('goal').value })); };
+$('next').onclick = () => run($('next'), 'Looking...', () => window.app.invoke('next'));
+$('stop').onclick = async () => { await window.app.invoke('cancel'); $('answer').textContent = ''; };
+$('provider').onchange = async () => { $('key').value = ''; render(await window.app.invoke('settings.save', { provider: $('provider').value, url: $('url').value })); };
+$('model').onchange = async () => render({ ...await window.app.invoke('settings.save', { ...fields(), model: $('model').value }), models: state.models });
+$('keypage').onclick = () => window.app.invoke('connect.keypage', { provider: $('provider').value });
 $('connect').onclick = async () => {
-  const r = await run($('connect'), 'Connecting...', () => window.nus.connect(fields()));
+  const r = await run($('connect'), 'Connecting...', () => window.app.invoke('connect.models', fields()));
   if (!r.error) { $('key').value = ''; render(r); $('answer').textContent = r.provider === 'local' || r.model ? 'Connected.' : 'Connected. Now choose a model.'; }
 };
 $('install').onclick = async () => {
-  const r = await run($('install'), 'Downloading. This can take several minutes...', () => window.nus.install());
+  const r = await run($('install'), 'Downloading. This can take several minutes...', () => window.app.invoke('connect.install'));
   if (!r.error) { render(r); $('answer').textContent = 'Installed.'; }
 };
 // Press once to record, again to stop. Stops by itself after 15 seconds.
@@ -83,7 +83,7 @@ $('mic').onclick = async () => {
     recorder = null;
     $('mic').textContent = '🎤 Speak';
     const wav = await toWav(new Blob(chunks));
-    const r = await run($('mic'), 'Listening...', () => window.nus.transcribe({ wav }));
+    const r = await run($('mic'), 'Listening...', () => window.app.invoke('voice.transcribe', { wav }));
     if (r.text) { $('goal').value = r.text; $('askform').requestSubmit(); }
     else if (!r.error) $('answer').textContent = 'I did not hear anything.';
   };
@@ -91,5 +91,5 @@ $('mic').onclick = async () => {
   $('mic').textContent = '⏹ Stop';
   $('answer').textContent = 'Speak now...';
 };
-window.nus.state().then((s) => { render(s); if (s.provider === 'local' ? !s.localInstalled : !s.model) $('settings').open = true; });
-window.nus.onAsk((goal) => { $('goal').value = goal; $('askform').requestSubmit(); });
+window.app.invoke('settings.get').then((s) => { render(s); if (s.provider === 'local' ? !s.localInstalled : !s.model) $('settings').open = true; });
+window.app.on('ask', (goal) => { $('goal').value = goal; $('askform').requestSubmit(); });

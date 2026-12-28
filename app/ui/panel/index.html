@@ -1,7 +1,7 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
-<title>Nus for Linux</title>
+<title></title>
 <style>
   body { font: 14px system-ui, sans-serif; background: #15171c; color: #eee; margin: 14px; }
   input, select, button { font: inherit; box-sizing: border-box; padding: 7px; margin: 4px 0; border-radius: 6px; border: 1px solid #444; background: #22252c; color: #eee; }
@@ -29,5 +29,6 @@
   <button type="button" id="install">Install local AI and voice (about 650 MB)</button>
   <select id="model"></select>
   <small id="note"></small>
+  <small>While this app runs it turns on desktop accessibility, so it can read button names. It puts the old setting back on quit, or at the next start after a crash.</small>
 </details>
-<script src="ui.js"></script>
+<script src="panel.js"></script>
