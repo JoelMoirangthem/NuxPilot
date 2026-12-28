@@ -145,8 +145,8 @@ const STALE = { declined: true, stale: true };
 const BUTTON = { double_click: ['left', 'left'], right_click: ['right'] };
 
 async function pointer(ctx, window, control, action, { signal, pace = 1 }) {
-  const before = await snapshot(ctx, window, signal);
   const [p] = await aim(ctx, window, [control], { signal, ms: 250 * pace });
+  const before = await snapshot(ctx, window, signal); // after aim: raising the window is not a change
   const check = await guard(ctx, window, [control], signal);
   for (const button of BUTTON[action]) await ctx.desktop.call('input.pointer', { ...p, button }, { signal, check });
   return !!await changed(ctx, window, before, signal);
@@ -174,8 +174,8 @@ async function drag(ctx, window, from, to, { signal, pace = 1 }) {
     return { verified: r.after !== r.before, note: `The slider went from ${r.before} to ${r.after}.` };
   }
   if (typeof to === 'string') throw new Error('Tell me what to drag it onto.');
-  const before = await snapshot(ctx, window, signal);
   const [a, b] = await aim(ctx, window, [from, to], { signal, ms: 250 * pace });
+  const before = await snapshot(ctx, window, signal);
   const check = await guard(ctx, window, [from, to], signal);
   try { await ctx.desktop.call('input.drag', { x: a.x, y: a.y, toX: b.x, toY: b.y }, { signal, check }); }
   catch (e) {

@@ -45,3 +45,32 @@ test('4: "make this window full screen" is not a rewrite', () => {
   for (const t of ['make this window full screen', 'make it louder', 'make this bold', 'make that the default']) assert.strictEqual(rewriteRequest(t), null, t);
   for (const t of ['make this more polite', 'make it shorter', 'make this sound a bit more formal', 'make this email friendlier and shorter'.replace('friendlier', 'friendly'), 'shorten this']) assert.ok(rewriteRequest(t), t);
 });
+
+// A window that only changes when it is raised; the drag itself does nothing.
+function still(controls, keys = []) {
+  const window = { id: 'w', title: 'Fixture', rect: { x: 0, y: 0, w: 99, h: 99 } };
+  let raised = false;
+  return {
+    window, activeWindow: async () => window, windows: async () => [window],
+    controls: async () => controls.map((c) => ({ ...c, states: [...(c.states || []), ...(raised ? ['active'] : [])] })),
+    async call(m) {
+      if (m === 'window.activate') raised = true;
+      if (m.startsWith('input.')) keys.push(m);
+      return m === 'text' ? { text: '' } : window;
+    },
+  };
+}
+const rect = { x: 1, y: 1, w: 2, h: 2 };
+
+test('5: a drag or click that does nothing is not reported as a change', async () => {
+  const { drag, pointer } = require('../../act/actions');
+  const controls = [{ ref: 'a', name: 'a.txt', role: 'icon', rect }, { ref: 'b', name: 'Box', role: 'icon', rect }];
+  for (const act of [(d) => drag({ desktop: d, overlay }, d.window, ...controls, { pace: 0 }).then((r) => r.verified), (d) => pointer({ desktop: d, overlay }, d.window, controls[0], 'right_click', { pace: 0 })]) {
+    assert.strictEqual(await act(still(controls)), false);
+  }
+  const instant = require('../../act/instant');
+  const d = still(controls), cards = [];
+  const r = await instant.run({ desktop: d, overlay }, { kind: 'drag', name: 'a.txt', to: null, direction: 'left' }, { consent: { ask: async (c) => cards.push(c) }, apps: [] });
+  assert.match(r.instruction, /not a slider/);
+  assert.strictEqual(cards.length, 0);
+});

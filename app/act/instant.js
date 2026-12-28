@@ -101,6 +101,7 @@ async function run(ctx, r, { signal, consent, pace = 1, apps = catalog.load(), .
   if (r.kind === 'drag') {
     const to = r.direction || named(controls, r.to);
     if (!to) return null;
+    if (r.direction && control.role !== 'slider') return result(`"${control.name}" is not a slider. Tell me what to drag it onto.`, false);
     if (control.role !== 'slider' && !await consent.ask({ action: `Drag "${control.name}" to "${to.name || to}". Dragging can move files or content.`, target: control.name, app: window.title }, signal)) {
       return result('You did not approve that, so I did not drag it.', false);
     }
