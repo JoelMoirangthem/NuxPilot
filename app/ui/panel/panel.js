@@ -1,56 +1,152 @@
+/* global logic */
 const $ = (id) => document.getElementById(id);
-let state;
-
-function fill(select, items, value) {
-  select.replaceChildren(...items.map(([v, label]) => new Option(label, v)));
-  select.value = value;
-}
-function render(s) {
-  state = s;
-  if ($('provider').options.length === 0) fill($('provider'), s.providers.map((p) => [p.id, p.name]), s.provider);
-  const p = s.providers.find((x) => x.id === s.provider);
-  $('current').textContent = p.name + (s.model && s.provider !== 'local' ? ' / ' + s.model : '');
-  $('url').hidden = s.provider !== 'custom';
-  $('url').value = s.url;
-  $('key').hidden = !p.needsKey;
-  $('keypage').hidden = !p.needsKey || s.provider === 'custom';
-  $('key').placeholder = s.hasKey ? 'Key saved (leave empty to keep it)' : 'Paste your API key';
-  $('install').hidden = s.voiceInstalled && (s.provider !== 'local' || s.localInstalled);
-  const list = s.models || (s.model ? [s.model] : []);
-  $('model').hidden = s.provider === 'local' || !list.length;
-  fill($('model'), [['', 'Choose a model'], ...list.map((m) => [m, m])], s.model);
-  $('note').textContent = s.provider === 'local'
-    ? 'Runs on this computer. Nothing is sent over the internet.'
-    : 'Your question, the window title and its button names are sent to this provider.'
-      + (s.secure || !p.needsKey ? '' : ' No wallet found, so the key is kept only until you quit.');
-}
-async function run(button, label, fn) {
-  const buttons = document.querySelectorAll('button');
-  buttons.forEach((b) => { b.disabled = true; });
-  $('answer').textContent = label;
-  const r = await fn();
-  buttons.forEach((b) => { b.disabled = false; });
-  $('answer').textContent = r.error || r.instruction || '';
-  return r;
-}
-const fields = () => ({ provider: $('provider').value, key: $('key').value.trim(), url: $('url').value.trim() });
-
-$('askform').onsubmit = (e) => { e.preventDefault(); run(e, 'Looking...', () => window.app.invoke('ask', { text: $('goal').value })); };
-$('next').onclick = () => run($('next'), 'Looking...', () => window.app.invoke('next'));
-$('stop').onclick = async () => { await window.app.invoke('cancel'); $('answer').textContent = ''; };
-$('provider').onchange = async () => { $('key').value = ''; render(await window.app.invoke('settings.save', { provider: $('provider').value, url: $('url').value })); };
-$('model').onchange = async () => render({ ...await window.app.invoke('settings.save', { ...fields(), model: $('model').value }), models: state.models });
-$('keypage').onclick = () => window.app.invoke('connect.keypage', { provider: $('provider').value });
-$('connect').onclick = async () => {
-  const r = await run($('connect'), 'Connecting...', () => window.app.invoke('connect.models', fields()));
-  if (!r.error) { $('key').value = ''; render(r); $('answer').textContent = r.provider === 'local' || r.model ? 'Connected.' : 'Connected. Now choose a model.'; }
+// Channels that do not exist yet reject; callers get {missing:true} and carry on.
+const call = async (channel, arg) => {
+  try { return (await window.app.invoke(channel, arg)) || {}; }
+  catch (e) {
+    return /No handler registered/.test(e.message) ? { missing: true, error: 'This is not available yet.' } : { error: e.message };
+  }
 };
-$('install').onclick = async () => {
-  const r = await run($('install'), 'Downloading. This can take several minutes...', () => window.app.invoke('connect.install'));
-  if (!r.error) { render(r); $('answer').textContent = 'Installed.'; }
+
+const STATES = {
+  idle: ['●', 'Ready'], listening: ['🎙', 'Listening'], looking: ['👁', 'Looking'],
+  thinking: ['✦', 'Thinking'], acting: ['➤', 'Acting'], waiting: ['✋', 'Waiting for your yes'],
 };
-// Press once to record, again to stop. Stops by itself after 15 seconds.
-let recorder;
+function setState(name, detail) {
+  const [icon, word] = STATES[name] || STATES.idle;
+  $('status').dataset.state = STATES[name] ? name : 'idle';
+  $('statusicon').textContent = icon;
+  $('statusword').textContent = detail ? `${word} (${detail})` : word;
+  if (name !== 'listening') $('level').hidden = true;
+}
+function view(name) {
+  for (const id of ['home', 'settings', 'setup']) $(id).hidden = id !== name;
+  $('gear').setAttribute('aria-expanded', String(name === 'settings'));
+  scrollTo(0, 0);
+}
+
+let busy = false, queued = '', steps = 0, streamed = false, generation = 0;
+const showQueued = () => {
+  $('queued').hidden = !queued;
+  $('queued').textContent = queued && `Next up: ${queued}`;
+};
+
+async function run(channel, arg) {
+  if (busy) return;
+  const mine = ++generation;
+  busy = true; streamed = false;
+  $('next').disabled = $('act').disabled = true;
+  $('card').hidden = false;
+  $('answer').textContent = '';
+  setState('looking');
+  const r = await call(channel, arg);
+  if (mine !== generation) return; // stopped meanwhile
+  busy = false;
+  $('next').disabled = $('act').disabled = false;
+  setState('idle');
+  if (r.error) $('answer').textContent = r.error;
+  else if (r.instruction) { $('answer').textContent = r.instruction; $('steplabel').textContent = `Step ${++steps}`; }
+  $('card').hidden = !!r.error && !steps;
+  if (queued) { const text = queued; queued = ''; showQueued(); ask(text); }
+}
+
+// A new instruction while a task runs is kept and sent when the current step ends.
+async function ask(text) {
+  text = text.trim();
+  if (!text) return;
+  view('home');
+  $('goal').value = text;
+  if (logic.isClear(text)) { await call('window.clearMarks'); $('goal').value = ''; return; }
+  if (busy) {
+    const r = await call('task.instruct', { text });
+    if (r.missing) queued = text;
+    showQueued();
+    return;
+  }
+  steps = 0;
+  run('ask', { text });
+}
+
+async function stopTask() {
+  generation++;
+  busy = false; queued = ''; steps = 0;
+  showQueued();
+  stopRecording(true);
+  $('card').hidden = $('consent').hidden = true;
+  $('next').disabled = $('act').disabled = false;
+  $('answer').textContent = '';
+  setState('idle');
+  await call('cancel');
+}
+
+$('askform').onsubmit = (e) => { e.preventDefault(); ask($('goal').value); };
+$('next').onclick = () => run('next');
+$('act').onclick = () => run('act');
+$('stop').onclick = stopTask;
+$('clearmarks').onclick = () => call('window.clearMarks');
+$('min').onclick = () => call('window.minimise');
+
+const escTwice = logic.doubleTap();
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!$('consent').hidden) answerConsent(false);
+    if (escTwice(performance.now())) stopTask();
+  } else if (e.altKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp'].includes(e.key)) {
+    e.preventDefault();
+    call('window.corner', { corner: { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'centre' }[e.key] });
+  }
+});
+
+// Consent: nothing is focused by default and Enter never approves.
+let pending, shownAt = 0;
+function showConsent(c) {
+  pending = c.id;
+  shownAt = performance.now();
+  view('home');
+  $('caction').textContent = c.action || 'Unknown action';
+  $('ctarget').textContent = c.target || 'Unknown';
+  $('capp').textContent = c.app || 'Unknown';
+  $('consent').hidden = false;
+  setState('waiting');
+  call('window.show');
+  $('consent').focus();
+}
+async function answerConsent(yes) {
+  if ($('consent').hidden) return;
+  // A click already on its way when the card appeared is not a yes.
+  if (yes && performance.now() - shownAt < 600) return;
+  $('consent').hidden = true;
+  setState(busy ? 'acting' : 'idle');
+  const r = await call('confirm', { id: pending, yes });
+  if (r.error) $('answer').textContent = r.error;
+}
+$('yes').onclick = () => answerConsent(true);
+$('no').onclick = () => answerConsent(false);
+$('yes').onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+
+// Voice. Press once to record, again to stop. Stops by itself after 15 seconds.
+let recorder, muted = localStorage.getItem('muted') === '1', discard = false, starting = false;
+function showMute() {
+  $('mute').setAttribute('aria-pressed', String(muted));
+  $('mute').firstChild.textContent = muted ? '🔇' : '🔊';
+  $('mute').title = muted ? 'Unmute microphone' : 'Mute microphone';
+  $('mic').disabled = muted;
+}
+$('mute').onclick = () => {
+  muted = !muted;
+  localStorage.setItem('muted', muted ? '1' : '0');
+  if (muted) stopRecording(true);
+  showMute();
+  call('voice.mute', { muted });
+};
+showMute();
+
+function stopRecording(throwAway) {
+  if (throwAway) starting = false;
+  if (!recorder) return;
+  discard = throwAway;
+  recorder.stop();
+}
 async function toWav(blob) {
   const ctx = new AudioContext();
   const audio = await ctx.decodeAudioData(await blob.arrayBuffer());
@@ -69,27 +165,70 @@ async function toWav(blob) {
   return new Uint8Array(v.buffer);
 }
 $('mic').onclick = async () => {
-  if (recorder) { recorder.stop(); return; }
+  if (recorder) { stopRecording(false); return; }
+  if (muted || starting) return;
+  starting = true;
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-  catch { $('answer').textContent = 'I could not open the microphone.'; return; }
+  catch { starting = false; $('answer').textContent = 'I could not open the microphone.'; return; }
+  // Muted or stopped while the microphone was opening.
+  if (!starting || muted) { stream.getTracks().forEach((t) => t.stop()); return; }
+  starting = false; discard = false;
   const chunks = [];
   recorder = new MediaRecorder(stream);
   recorder.ondataavailable = (e) => chunks.push(e.data);
-  const limit = setTimeout(() => recorder?.stop(), 15000);
+  const meter = new AudioContext(), analyser = meter.createAnalyser();
+  meter.createMediaStreamSource(stream).connect(analyser);
+  const samples = new Uint8Array(analyser.fftSize);
+  const tick = setInterval(() => {
+    analyser.getByteTimeDomainData(samples);
+    $('level').value = Math.min(1, Math.max(...samples.map((s) => Math.abs(s - 128))) / 64);
+  }, 100);
+  const limit = setTimeout(() => stopRecording(false), 15000);
+  const micButton = (on) => {
+    $('mic').setAttribute('aria-pressed', String(on));
+    $('micicon').textContent = on ? '⏹' : '🎤';
+  };
   recorder.onstop = async () => {
-    clearTimeout(limit);
+    clearTimeout(limit); clearInterval(tick); meter.close();
     stream.getTracks().forEach((t) => t.stop());
     recorder = null;
-    $('mic').textContent = '🎤 Speak';
-    const wav = await toWav(new Blob(chunks));
-    const r = await run($('mic'), 'Listening...', () => window.app.invoke('voice.transcribe', { wav }));
-    if (r.text) { $('goal').value = r.text; $('askform').requestSubmit(); }
-    else if (!r.error) $('answer').textContent = 'I did not hear anything.';
+    micButton(false);
+    $('partial').hidden = true;
+    setState(busy ? 'thinking' : 'idle');
+    if (discard) return;
+    const mine = generation;
+    const r = await call('voice.transcribe', { wav: await toWav(new Blob(chunks)) });
+    if (mine !== generation) return;
+    if (r.text) ask(r.text);
+    else $('answer').textContent = r.error || 'I did not hear anything.';
   };
   recorder.start();
-  $('mic').textContent = '⏹ Stop';
-  $('answer').textContent = 'Speak now...';
+  micButton(true);
+  setState('listening');
+  $('level').hidden = false;
 };
-window.app.invoke('settings.get').then((s) => { render(s); if (s.provider === 'local' ? !s.localInstalled : !s.model) $('settings').open = true; });
-window.app.on('ask', (goal) => { $('goal').value = goal; $('askform').requestSubmit(); });
+
+const on = window.app.on;
+on('ask', (text) => ask(String(text)));
+on('state', (s) => setState(s?.state ?? s, s?.detail));
+on('token', (t) => {
+  if (!busy) return;
+  if (!streamed) { streamed = true; $('answer').textContent = ''; setState('thinking'); }
+  $('answer').textContent += t?.text ?? t;
+  $('answer').scrollTop = $('answer').scrollHeight;
+});
+on('step', (s) => {
+  view('home');
+  $('card').hidden = false;
+  if (s?.instruction) $('answer').textContent = s.instruction;
+  steps = s?.n || steps + 1;
+  $('steplabel').textContent = `Step ${steps}`;
+});
+on('consent', showConsent);
+on('error', (e) => { $('answer').textContent = e?.message ?? String(e); setState('idle'); });
+on('voice:level', (v) => { $('level').hidden = false; $('level').value = v?.level ?? v; });
+on('voice:partial', (v) => { $('partial').hidden = false; $('partial').textContent = v?.text ?? v; });
+
+call('window.info').then((i) => { if (i.name) $('name').textContent = i.name; });
+new ResizeObserver(() => call('window.resize', { height: Math.ceil($('app').getBoundingClientRect().height) })).observe($('app'));

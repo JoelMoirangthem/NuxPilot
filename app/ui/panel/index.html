@@ -1,34 +1,104 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
 <title></title>
-<style>
-  body { font: 14px system-ui, sans-serif; background: #15171c; color: #eee; margin: 14px; }
-  input, select, button { font: inherit; box-sizing: border-box; padding: 7px; margin: 4px 0; border-radius: 6px; border: 1px solid #444; background: #22252c; color: #eee; }
-  input, select { width: 100%; }
-  button { cursor: pointer; }
-  button:disabled { opacity: .5; }
-  #answer { min-height: 48px; margin: 10px 0; font-size: 16px; }
-  small { color: #999; }
-</style>
-<form id="askform">
-  <input id="goal" placeholder="What do you want to do?" autocomplete="off" required>
-  <button id="ask">Show me</button>
-  <button type="button" id="mic">🎤 Speak</button>
-  <button type="button" id="next">Next step</button>
-  <button type="button" id="stop">Clear</button>
-</form>
-<div id="answer" aria-live="polite"></div>
-<details id="settings">
-  <summary>Settings: <span id="current"></span></summary>
+<link rel="stylesheet" href="panel.css">
+<body>
+<div id="app">
+<header id="bar">
+  <img src="../icon.svg" alt="" width="22" height="22">
+  <h1 id="name"></h1>
+  <div id="status" role="status" data-state="idle"><span id="statusicon" aria-hidden="true">●</span> <span id="statusword">Ready</span></div>
+  <progress id="level" max="1" value="0" aria-label="Microphone level" hidden></progress>
+  <button type="button" id="mute" class="icon" aria-pressed="false" title="Mute microphone">🔊<span class="sr">Mute microphone</span></button>
+  <button type="button" id="gear" class="icon" aria-expanded="false" title="Settings">⚙<span class="sr">Settings</span></button>
+  <button type="button" id="min" class="icon" title="Minimise">✕<span class="sr">Minimise</span></button>
+</header>
+
+<main id="home">
+  <form id="askform">
+    <input id="goal" placeholder="What do you want to do?" aria-label="What do you want to do?" autocomplete="off" maxlength="300">
+    <button type="button" id="mic" class="icon" aria-pressed="false" title="Speak"><span id="micicon" aria-hidden="true">🎤</span><span class="sr">Speak</span></button>
+    <button id="ask" class="primary">Ask</button>
+  </form>
+  <p id="partial" class="dim" hidden></p>
+  <div id="answer" aria-live="polite"></div>
+  <p id="queued" class="dim" hidden></p>
+
+  <section id="card" class="card" aria-label="Current step" hidden>
+    <span id="steplabel" class="dim">Step 1</span>
+    <div class="row">
+      <button type="button" id="next">Next</button>
+      <button type="button" id="act">Do it for me</button>
+      <button type="button" id="stop" class="danger">Stop</button>
+    </div>
+  </section>
+
+  <section id="consent" class="card warn" role="alertdialog" aria-labelledby="consenttitle" aria-describedby="consentwhat" tabindex="-1" hidden>
+    <h2 id="consenttitle">Waiting for your yes</h2>
+    <dl id="consentwhat"><dt>Action</dt><dd id="caction"></dd><dt>Target</dt><dd id="ctarget"></dd><dt>App</dt><dd id="capp"></dd></dl>
+    <div class="row">
+      <button type="button" id="yes">Yes</button>
+      <button type="button" id="no">Not now</button>
+    </div>
+  </section>
+
+  <footer><span id="current" class="dim"></span><button type="button" id="clearmarks" class="link">Clear drawings</button></footer>
+</main>
+
+<main id="settings" aria-label="Settings" hidden>
+  <h2>AI model</h2>
+  <div id="sources"></div>
+  <label for="key">Paste an API key, or choose a provider</label>
+  <input id="key" type="password" autocomplete="off" spellcheck="false">
+  <p id="detected" class="dim" aria-live="polite" hidden></p>
+  <label for="provider">Provider</label>
   <select id="provider"></select>
-  <input id="url" placeholder="https://your-server/v1">
-  <input id="key" type="password" autocomplete="off">
-  <button type="button" id="keypage">Get a key</button>
-  <button type="button" id="connect">Connect</button>
+  <label for="url" id="urllabel">Server address</label>
+  <input id="url" type="url" placeholder="https://your-server/v1">
+  <div class="row">
+    <button type="button" id="connect" class="primary">Connect</button>
+    <button type="button" id="keypage">Get a key</button>
+  </div>
   <button type="button" id="install">Install local AI and voice (about 650 MB)</button>
+  <label for="model" id="modellabel">Model</label>
   <select id="model"></select>
-  <small id="note"></small>
-  <small>While this app runs it turns on desktop accessibility, so it can read button names. It puts the old setting back on quit, or at the next start after a crash.</small>
-</details>
+  <p id="result" aria-live="polite"></p>
+  <p id="note" class="dim"></p>
+
+  <h2>Behaviour</h2>
+  <label for="instructions">Custom instructions</label>
+  <textarea id="instructions" rows="3" maxlength="2000" placeholder="For example: keep answers short."></textarea>
+  <fieldset id="speed">
+    <legend>Action speed</legend>
+    <label><input type="radio" name="speed" value="deliberate"> Deliberate</label>
+    <label><input type="radio" name="speed" value="balanced"> Balanced</label>
+    <label><input type="radio" name="speed" value="fast"> Fast</label>
+  </fieldset>
+  <label for="shortcut">Open or minimise shortcut</label>
+  <div class="row"><input id="shortcut" spellcheck="false"><button type="button" id="saveshortcut">Set</button></div>
+  <p id="shortcutnote" class="dim" aria-live="polite"></p>
+
+  <h2>Memory</h2>
+  <div class="row"><button type="button" id="reset" class="danger">Reset memory</button><button type="button" id="setupagain">Run setup again</button></div>
+  <p id="resetnote" class="dim" aria-live="polite"></p>
+  <p class="dim">While this app runs it turns on desktop accessibility, so it can read button names. It puts the old setting back on quit, or at the next start after a crash.</p>
+  <button type="button" id="back">Back</button>
+</main>
+
+<main id="setup" aria-labelledby="setuptitle" hidden>
+  <p id="setupcount" class="dim"></p>
+  <h2 id="setuptitle" tabindex="-1"></h2>
+  <p id="setuptext"></p>
+  <button type="button" id="setuptry" hidden></button>
+  <p id="setupresult" aria-live="polite"></p>
+  <div class="row"><button type="button" id="setupprev">Back</button><button type="button" id="setupskip">Skip setup</button><button type="button" id="setupnext" class="primary">Continue</button></div>
+</main>
+</div>
+<script src="logic.js"></script>
 <script src="panel.js"></script>
+<script src="../settings/settings.js"></script>
+<script src="../settings/setup.js"></script>
+</body>
+</html>
