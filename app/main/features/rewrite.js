@@ -25,6 +25,9 @@ async function rewrite(ctx, instruction, { signal, step }) {
     if ((await front(ctx, signal))?.id !== window.id) throw new Error('Another window came to the front, so I stopped.');
     await ctx.desktop.call('input.key', { chord }, { signal, timeout: 100000, check: await guard(ctx, window, [], signal) });
   };
+  // Copied files and other custom data cannot be saved and put back, so they are not touched.
+  const other = (clipboard.availableFormats?.() || []).filter((f) => !/^(text\/(plain|html|rtf)|application\/rtf|image\/)/.test(f) || /uri-list/.test(f));
+  if (other.length) return { instruction: 'Your clipboard holds copied files or other data I could not put back. Paste or clear it, then ask again.', verified: false };
   const saved = read(clipboard);
   try {
     clipboard.clear(); // so that what we read next really is the selection
@@ -38,10 +41,13 @@ async function rewrite(ctx, instruction, { signal, step }) {
     })).trim();
     signal?.throwIfAborted();
     if (!reply) throw new Error('The model returned no text, so I left the selection alone.');
+    const read = async () => (await ctx.desktop.call('text', { window }, { signal }).catch(() => ({}))).text;
+    const times = (text) => text.split(reply).length - 1;
+    const before = await read();
     clipboard.writeText(reply);
     await key('ctrl+v');
-    const probe = reply.split('\n')[0].slice(0, 60);
-    const ok = await poll(async () => (await ctx.desktop.call('text', { window }, { signal }).catch(() => ({}))).text?.includes(probe), 2000, signal, 250);
+    // The whole reply has to appear once more than before the paste.
+    const ok = before !== undefined && await poll(async () => times(await read() || '') > times(before), 2000, signal, 250);
     await sleep(300, signal); // the app must take the paste before the old clipboard returns
     return ok ? { instruction: 'Rewritten. I checked that the new text is on screen. Undo with Ctrl+Z.', verified: true }
       : { instruction: 'I pasted the new text, but I cannot see it on screen. Please check it.', verified: false };

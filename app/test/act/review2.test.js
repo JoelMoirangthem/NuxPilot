@@ -74,3 +74,34 @@ test('5: a drag or click that does nothing is not reported as a change', async (
   assert.match(r.instruction, /not a slider/);
   assert.strictEqual(cards.length, 0);
 });
+
+function editor(after, formats = ['text/plain']) {
+  let text = 'Teh cat sat. It was warm.', clip = 'old';
+  const window = { id: 'w', title: 'Doc', app: 'kate' }, keys = [];
+  const clipboard = {
+    availableFormats: () => formats, readText: () => clip, readHTML: () => '', readRTF: () => '', readImage: () => null,
+    writeText: (t) => { clip = t; }, write: (d) => { clip = d.text; }, clear: () => { clip = ''; },
+  };
+  const desktop = {
+    activeWindow: async () => window,
+    async call(m, p) {
+      if (m === 'input.key') { keys.push(p.chord); if (p.chord === 'ctrl+c') clip = text; else text = after(text, clip); }
+      return m === 'text' ? { text } : window;
+    },
+  };
+  const ai = { stream: async () => 'Teh cat sat. It was hot.' };
+  return { keys, clip: () => clip, run: () => rewrite({ desktop, clipboard, ai, overlay }, 'rewrite this', { step() {} }) };
+}
+
+test('6: a paste that did nothing is not verified, one that worked is', async () => {
+  // The first 60 characters of the reply differ only at the end.
+  const same = editor((t) => t);
+  assert.strictEqual((await same.run()).verified, false);
+  assert.strictEqual((await editor((_t, pasted) => pasted).run()).verified, true);
+});
+
+test('7: copied files on the clipboard are left alone', async () => {
+  const e = editor((t) => t, ['text/plain', 'text/uri-list']);
+  assert.match((await e.run()).instruction, /could not put back/);
+  assert.deepStrictEqual([e.keys, e.clip()], [[], 'old']);
+});
