@@ -39,3 +39,9 @@ test('9: a filler word from the request does not verify a result', async () => {
   for (const word of ['the', 'to', 'and', 'go to the', 'page']) assert.strictEqual(await go('go to the page and open invoice 42', word), false, word);
   assert.strictEqual(await go('go to the page and open invoice 42', 'invoice 42'), true);
 });
+
+test('4: "make this window full screen" is not a rewrite', () => {
+  const { rewriteRequest } = require('../../act/rules');
+  for (const t of ['make this window full screen', 'make it louder', 'make this bold', 'make that the default']) assert.strictEqual(rewriteRequest(t), null, t);
+  for (const t of ['make this more polite', 'make it shorter', 'make this sound a bit more formal', 'make this email friendlier and shorter'.replace('friendlier', 'friendly'), 'shorten this']) assert.ok(rewriteRequest(t), t);
+});

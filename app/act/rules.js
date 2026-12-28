@@ -109,11 +109,14 @@ function instant(text) {
   return null;
 }
 
-// "make this more polite" -> the instruction, for the selected text.
+// "make this more polite" -> the instruction, for the selected text. "make this window full screen"
+// and "make it louder" are actions, so "make" needs a word about writing.
+const STYLE = '(?:polite|formal|informal|casual|friendly|professional|concise|brief|short(?:er)?|long(?:er)?|clear(?:er)?|simpl(?:e|er)|soft(?:er)?|warm(?:er)?|direct|natural|fluent|readable|confident|persuasive|apologetic|grammatical|bullet(?:ed)? (?:points|list)|(?:an? )?(?:list|email|haiku|poem|summary|paragraph|sentence))';
 function rewriteRequest(text) {
   const s = clean(text);
   const target = '(?:this|that|it|the selection|the selected text|my selection)';
-  return new RegExp(`^(?:make ${target} (?:sound )?\\S.*|(?:rewrite|rephrase|reword|proofread|shorten|summari[sz]e and replace)(?: ${target}\\b.*)?|fix (?:the )?(?:grammar|spelling|typos)(?: (?:in|of) ${target})?|translate ${target} (?:in)?to .+)$`).test(s) ? String(text).trim() : null;
+  const make = `make (?:${target}|(?:this|that|the) (?:text|sentence|paragraph|message|email|reply|draft)) (?:sound |read )?(?:(?:a (?:bit|little) |much |even )?(?:more |less )?)${STYLE}(?: and .+| please| in .+)?`;
+  return new RegExp(`^(?:${make}|(?:rewrite|rephrase|reword|proofread|shorten|summari[sz]e and replace)(?: ${target}\\b.*)?|fix (?:the )?(?:grammar|spelling|typos)(?: (?:in|of) ${target})?|translate ${target} (?:in)?to .+)$`).test(s) ? String(text).trim() : null;
 }
 
 const VERBS = /^(?:open|launch|start|run|press|click|tap|hit|type|write|enter|select|choose|check|uncheck|toggle|scroll|close|save|delete|remove|send|submit|pay|buy|create|make|fill|search|go to|switch|bring|focus|raise|drag|double[ -]?click|right[ -]?click|quit|exit|visit|browse|cut|undo|redo|reload|refresh|add|set|change|turn|switch|rename|copy|paste|play|pause|insert|clear|do|use)\b/;
