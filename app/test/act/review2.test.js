@@ -16,3 +16,9 @@ test('2: rewrite sends no keys to a terminal and leaves the clipboard alone', as
   assert.match(r.instruction, /terminal/);
   assert.deepStrictEqual(touched, []);
 });
+
+test('3: only sliders and scroll bars are dragged without a card', () => {
+  const why = (role) => needed({ action: 'drag' }, { window: { app: 'dolphin' }, control: { name: '', role } });
+  for (const role of ['slider', 'scroll bar']) assert.strictEqual(why(role), null, role);
+  for (const role of ['scroll pane', 'split pane', 'list item', 'icon']) assert.ok(why(role), role);
+});

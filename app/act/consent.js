@@ -46,7 +46,8 @@ function needed(action, { control, window = {}, user = false } = {}) {
     case 'scroll':
       return null;
     case 'drag':
-      return /slider|scroll|split/i.test(role) ? null : 'Dragging can move files or content.';
+      // Scroll and split panes are containers: a drag from their middle can move a file.
+      return /^(slider|scroll ?bar)$/i.test(role) ? null : 'Dragging can move files or content.';
     case 'key': {
       const key = String(action.key).replace(/\s+/g, '');
       if (terminal) return 'This is a terminal or launcher, where keys can run commands.';
