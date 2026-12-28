@@ -3,3 +3,5 @@ node_modules/
 reference/
 app/e2e/out/
 __pycache__/
+reference
+e2e/out/
