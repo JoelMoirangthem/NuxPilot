@@ -3,6 +3,7 @@
 'use strict';
 const rules = require('../../act/rules');
 const { front, poll, sleep, guard } = require('../../act/window');
+const { isTerminal } = require('../../act/consent');
 const { task } = require('./commands');
 
 const SYSTEM = `Rewrite the user's selected text as they ask. Reply with the new text only: no quotes, no explanation.
@@ -18,6 +19,8 @@ async function rewrite(ctx, instruction, { signal, step }) {
   const clipboard = ctx.clipboard || require('electron').clipboard;
   const window = await ctx.desktop.activeWindow({ excludePid: process.pid, activate: true });
   if (!window) throw new Error('No other window is open.');
+  // Ctrl+C in a terminal interrupts the running command.
+  if (isTerminal(window)) return { instruction: 'I do not rewrite text in a terminal or launcher, where Ctrl+C stops the running command.', verified: false };
   const key = async (chord) => {
     if ((await front(ctx, signal))?.id !== window.id) throw new Error('Another window came to the front, so I stopped.');
     await ctx.desktop.call('input.key', { chord }, { signal, timeout: 100000, check: await guard(ctx, window, [], signal) });
