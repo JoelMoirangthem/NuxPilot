@@ -1,4 +1,7 @@
 """Global shortcut through KGlobalAccel: no permission dialog, and it has a release signal."""
+import contextlib
+import time
+
 from gi.repository import Gio, GLib
 
 import h_kwin
@@ -7,7 +10,7 @@ from h_common import emit
 COMPONENT, NAME = "nuxpilot", "NuxPilot"
 ACCEL = ("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel")
 MODIFIERS = {"shift": 0x02000000, "ctrl": 0x04000000, "alt": 0x08000000, "meta": 0x10000000}
-KEYS = {"space": 0x20, **{f"f{i}": 0x0100002F + i for i in range(1, 13)}}
+KEYS = {"space": 0x20, "escape": 0x01000000, **{f"f{i}": 0x0100002F + i for i in range(1, 13)}}
 _registered = {}
 _subscribed = False
 
@@ -20,7 +23,8 @@ def _accel(method, signature, *args):
 def qt_key(chord):
     *mods, key = [p.strip().lower() for p in str(chord).split("+")]
     code = KEYS.get(key) or (ord(key.upper()) if len(key) == 1 and key.isalnum() else None)
-    if code is None or not mods or any(m not in MODIFIERS for m in mods):
+    # Only Esc may be bare: it is held just while a task runs.
+    if code is None or (not mods and key != "escape") or any(m not in MODIFIERS for m in mods):
         raise ValueError(f"Unsupported shortcut: {chord}")
     return code | sum(MODIFIERS[m] for m in set(mods))
 
@@ -65,6 +69,20 @@ def unregister(params):
         return {"ok": False}
     del _registered[ident]
     return {"ok": _accel("unregister", "(ss)", COMPONENT, ident)[0]}
+
+
+@contextlib.contextmanager
+def released(ident):
+    """Gives the keys back for a moment, so a key we send ourselves reaches the app."""
+    chord = _registered.get(ident)
+    if chord:
+        unregister({"id": ident})
+    try:
+        yield
+    finally:
+        if chord:
+            time.sleep(0.05)
+            register({"id": ident, "preferred": chord})
 
 
 def cleanup():

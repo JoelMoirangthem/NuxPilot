@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import h_atspi  # noqa: E402
 import h_input  # noqa: E402
 import h_kwin  # noqa: E402
+import h_portal  # noqa: E402
 from h_common import Refused  # noqa: E402
 
 TAB, ENTER = h_input.NAMED["tab"], h_input.NAMED["enter"]
@@ -64,6 +65,28 @@ class Input(unittest.TestCase):
             with mock.patch.object(h_input, "_press", press):
                 self.assertRaises(Refused, h_input.text, {"text": f"me{char}secret"})
             self.assertEqual(self.sent, [ord("m"), ord("e"), symbol])
+
+
+class Shortcut(unittest.TestCase):
+    def test_only_esc_may_be_bare(self):
+        self.assertEqual(h_portal.qt_key("Escape"), 0x01000000)
+        self.assertEqual(h_portal.qt_key("Ctrl+Space"), 0x04000020)
+        self.assertRaises(ValueError, h_portal.qt_key, "Space")
+
+
+class Drag(unittest.TestCase):
+    def test_button_is_released_when_stopped_mid_drag(self):
+        sent = []
+        h_input.current, h_input.cancelled = 7, 0
+        h_input._session = ("handle", [(1, {"position": (0, 0), "size": (100, 100)})])
+
+        def notify(method, _signature, *args):
+            sent.append((method, args[-1]))
+            if method == "NotifyPointerButton" and args[-1] == 1:
+                h_input.cancel(7)
+        with mock.patch.object(h_input, "_notify", notify):
+            self.assertRaises(Refused, h_input.drag, {"x": 1, "y": 1, "toX": 50, "toY": 50})
+        self.assertEqual(sent[-1], ("NotifyPointerButton", 0))
 
 
 class Node:

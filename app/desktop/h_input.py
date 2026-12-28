@@ -8,6 +8,7 @@ from gi.repository import Gio, GLib
 
 import h_atspi
 import h_kwin
+import h_portal
 from h_common import Refused, Unsupported
 
 PORTAL, OBJECT = "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"
@@ -191,18 +192,43 @@ def pointer(params):
     if not all(isinstance(v, (int, float)) for v in (x, y)) or button not in BUTTONS:
         raise ValueError("input.pointer needs numbers x, y and button left, right, middle or none")
     _ready()
+    _move(x, y)
+    if BUTTONS[button] is not None:
+        time.sleep(0.05)
+        _notify("NotifyPointerButton", "(oa{sv}iu)", BUTTONS[button], 1)
+        _notify("NotifyPointerButton", "(oa{sv}iu)", BUTTONS[button], 0)
+    return {"ok": True}
+
+
+def _move(x, y):
     for node, info in session()[1]:
         left, top = info.get("position", (0, 0))
         width, height = info.get("size", (0, 0))
         if left <= x < left + width and top <= y < top + height:
             _notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", node, float(x - left), float(y - top))
-            break
-    else:
-        raise RuntimeError("That point is not on a shared screen")
-    if BUTTONS[button] is not None:
+            return
+    raise RuntimeError("That point is not on a shared screen")
+
+
+def drag(params):
+    """Holds the left button from (x, y) to (toX, toY)."""
+    points = [params.get(k) for k in ("x", "y", "toX", "toY")]
+    if not all(isinstance(v, (int, float)) for v in points):
+        raise ValueError("input.drag needs numbers x, y, toX and toY")
+    x, y, to_x, to_y = points
+    _ready()
+    _move(x, y)
+    time.sleep(0.05)
+    _check()
+    _notify("NotifyPointerButton", "(oa{sv}iu)", BUTTONS["left"], 1)
+    try:
+        for i in range(1, 11):  # apps need to see the pointer travel
+            time.sleep(0.02)
+            _check()
+            _move(x + (to_x - x) * i / 10, y + (to_y - y) * i / 10)
         time.sleep(0.05)
-        _notify("NotifyPointerButton", "(oa{sv}iu)", BUTTONS[button], 1)
-        _notify("NotifyPointerButton", "(oa{sv}iu)", BUTTONS[button], 0)
+    finally:
+        _notify("NotifyPointerButton", "(oa{sv}iu)", BUTTONS["left"], 0)
     return {"ok": True}
 
 
@@ -211,7 +237,11 @@ def key(params):
     _ready()
     _guard_password()
     _check()
-    _press(keys)
+    if NAMED["escape"] in keys:  # our own Esc must reach the app, not the Stop shortcut
+        with h_portal.released("stop"):
+            _press(keys)
+    else:
+        _press(keys)
     return {"ok": True}
 
 
@@ -233,4 +263,4 @@ def text(params):
     return {"ok": True}
 
 
-METHODS = {"input.pointer": pointer, "input.key": key, "input.text": text}
+METHODS = {"input.pointer": pointer, "input.drag": drag, "input.key": key, "input.text": text}

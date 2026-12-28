@@ -43,6 +43,8 @@ button:disabled { opacity: .5; cursor: default; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 4px 0; }
 dt { color: var(--dim); }
 dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* The whole text to approve, however long. */
+#caction { white-space: pre-wrap; max-height: 220px; overflow-y: auto; }
 footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
 #settings > label, fieldset { display: block; margin: 6px 0 2px; }
 #install, #back { width: 100%; margin: 4px 0; }

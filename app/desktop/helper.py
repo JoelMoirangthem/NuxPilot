@@ -70,6 +70,8 @@ def main():
         while True:
             while lines.empty():
                 context.iteration(True)
+            while context.iteration(False):
+                pass  # deliver shortcut signals even while requests keep coming
             line = lines.get()
             if line is None:
                 return  # parent went away

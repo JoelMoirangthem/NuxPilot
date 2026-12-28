@@ -8,9 +8,11 @@ const ui = (...p) => path.join(__dirname, '..', 'ui', ...p);
 const WIDTH = 440;
 const DEFAULT_SHORTCUT = 'Control+Space';
 let clearMarks = () => {};
+// Electron's names for modifiers, as KGlobalAccel wants them.
+const chord = (accelerator) => accelerator.replace('Control', 'Ctrl').replace('Super', 'Meta');
 
 // onWindow runs before the page loads, so its first request is already recognised.
-async function createPanel(electron, onWindow) {
+async function createPanel(electron, onWindow, desktop, log) {
   const { app, BrowserWindow, screen, globalShortcut, Tray, Menu, nativeImage } = electron;
   // Window placement and shortcut only. Nothing secret.
   const file = path.join(app.getPath('userData'), 'window.json');
@@ -58,15 +60,30 @@ async function createPanel(electron, onWindow) {
     }, 350);
   });
 
-  let shortcut = '';
-  const bind = (accelerator) => {
-    try {
-      if (shortcut) globalShortcut.unregister(shortcut);
-      shortcut = globalShortcut.register(accelerator, toggle) ? accelerator : '';
-    } catch { shortcut = ''; }
-    return !!shortcut;
+  // KGlobalAccel (through the helper) works from every app. Electron's own
+  // shortcut, which Wayland apps do not see, is the fallback.
+  let shortcut = '', viaElectron = false;
+  const release = async () => {
+    if (!shortcut) return;
+    if (viaElectron) globalShortcut.unregister(shortcut);
+    else await desktop.call('hotkey.unregister', { id: 'toggle' }).catch((e) => log('shortcut', e.message));
+    shortcut = '';
   };
-  bind(prefs.shortcut || DEFAULT_SHORTCUT);
+  const bind = async (accelerator) => {
+    await release();
+    try {
+      await desktop.call('hotkey.register', { id: 'toggle', preferred: chord(accelerator) });
+      viaElectron = false;
+    } catch (e) {
+      log('shortcut', e.message);
+      try { if (!globalShortcut.register(accelerator, toggle)) return false; } catch { return false; }
+      viaElectron = true;
+    }
+    shortcut = accelerator;
+    return true;
+  };
+  desktop.on('hotkey.down', ({ id }) => { if (id === 'toggle' && !panel.isDestroyed()) toggle(); });
+  const bound = bind(prefs.shortcut || DEFAULT_SHORTCUT);
 
   let tray;
   try {
@@ -80,7 +97,7 @@ async function createPanel(electron, onWindow) {
   // Window matters only, scoped to the panel's own web contents.
   const local = panel.webContents.ipc;
   const info = () => ({ name: APP_NAME, shortcut: prefs.shortcut || DEFAULT_SHORTCUT, registered: !!shortcut, tray: !!tray });
-  local.handle('window.info', info);
+  local.handle('window.info', async () => { await bound; return info(); });
   local.handle('window.minimise', () => { panel.minimize(); return {}; });
   local.handle('window.show', () => { show(); return {}; });
   local.handle('window.corner', (_e, a) => { moveTo(a?.corner); return {}; });
@@ -89,11 +106,11 @@ async function createPanel(electron, onWindow) {
     panel.setContentSize(WIDTH, height);
     return {};
   });
-  local.handle('window.shortcut', (_e, a) => {
+  local.handle('window.shortcut', async (_e, a) => {
     const next = String(a?.shortcut || '');
     if (!/^((Control|Alt|Shift|Super)\+)+([A-Z0-9]|Space|F\d{1,2})$/.test(next)) return { error: 'Use a modifier and a key, for example Control+Space.' };
     const previous = shortcut;
-    if (!bind(next)) { if (previous) bind(previous); return { error: 'That shortcut is taken or not allowed here.' }; }
+    if (!await bind(next)) { if (previous) await bind(previous); return { error: 'That shortcut is taken or not allowed here.' }; }
     remember({ shortcut: next });
     return info();
   });

@@ -259,6 +259,8 @@ module.exports = {
     const { fixture, app } = await save(t);
     app.fake.script.push((p) => act('click', { id: t.idOf(p, /^Save$/) }), done());
     await app.click('act');
+    await app.card(); // Hands asks before pressing Save
+    await app.click('yes');
     await t.until(() => fixture.clicked('Save'), 20000, 'Save to be pressed');
     t.check(true, 'Hands pressed Save');
   } },

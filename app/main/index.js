@@ -10,6 +10,7 @@ const loadFeatures = require('./features');
 const createAI = require('../ai');
 const createDesktop = require('../desktop/client');
 const createA11y = require('../desktop/a11y');
+const createPause = require('../desktop/pause');
 
 const { app, ipcMain, safeStorage } = electron;
 let panel, desktop, a11y, quitting = false;
@@ -28,12 +29,21 @@ const noVoice = () => ({
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(async () => {
-  desktop = createDesktop({ log });
+  let ipc;
+  desktop = createPause(createDesktop({ log }), { onPause: (paused) => ipc.emit('state', paused ? 'paused' : 'acting') });
   a11y = createA11y(desktop, path.join(app.getPath('userData'), 'a11y-restore.json'));
   await a11y.enable().catch((e) => log('accessibility', e.message));
 
   const settings = createSettings(app.getPath('userData'), safeStorage);
-  const ipc = createIpc(ipcMain, () => panel);
+  // While a task runs, Esc works from any app and the mouse pauses the actions.
+  let shortcutQueue = Promise.resolve();
+  ipc = createIpc(ipcMain, () => panel, (busy) => {
+    desktop.reset();
+    shortcutQueue = shortcutQueue
+      .then(() => desktop.call(busy ? 'hotkey.register' : 'hotkey.unregister', { id: 'stop', preferred: 'Escape' }))
+      .catch((e) => log('stop shortcut', e.message));
+  });
+  desktop.on('hotkey.down', ({ id }) => { if (id === 'stop') ipc.emit('escape'); });
   const ctx = {
     handle: ipc.handle, emit: ipc.emit, settings, desktop, log,
     ai: createAI(settings),
@@ -54,7 +64,7 @@ else app.whenReady().then(async () => {
   });
   log('features', loadFeatures(path.join(__dirname, 'features'), ctx));
 
-  await createPanel(electron, (w) => { panel = w; });
+  await createPanel(electron, (w) => { panel = w; }, desktop, log);
   panel.on('closed', () => app.quit());
   const ask = app.commandLine.getSwitchValue('ask');
   if (ask) ipc.emit('ask', ask);

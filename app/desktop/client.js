@@ -12,6 +12,7 @@ const busctl = (...args) => new Promise((resolve, reject) => {
 module.exports = function createDesktop({ log = () => {}, helper = path.join(__dirname, 'helper.py') } = {}) {
   let child = null, nextId = 0;
   const pending = new Map(), listeners = new Map();
+  const shortcuts = new Map(); // registered again if the helper is restarted
 
   function start() {
     const c = spawn('python3', ['-B', helper], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -35,6 +36,7 @@ module.exports = function createDesktop({ log = () => {}, helper = path.join(__d
       if (m.error) p.reject(Object.assign(new Error(m.error.message), { code: m.error.code }));
       else p.resolve(m.result);
     });
+    for (const params of shortcuts.values()) c.stdin.write(JSON.stringify({ id: ++nextId, method: 'hotkey.register', params }) + '\n');
     return c;
   }
 
@@ -64,7 +66,12 @@ module.exports = function createDesktop({ log = () => {}, helper = path.join(__d
   // Text goes in short pieces so that Stop takes effect while typing.
   async function call(method, params = {}, options = {}) {
     const chars = method === 'input.text' && typeof params.text === 'string' ? [...params.text] : [];
-    if (chars.length <= 20) return send(method, params, options);
+    if (chars.length <= 20) {
+      const reply = await send(method, params, options);
+      if (method === 'hotkey.register') shortcuts.set(params.id, params);
+      if (method === 'hotkey.unregister') shortcuts.delete(params.id);
+      return reply;
+    }
     let result;
     for (let i = 0; i < chars.length; i += 20) {
       options.signal?.throwIfAborted();

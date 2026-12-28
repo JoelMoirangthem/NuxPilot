@@ -11,6 +11,7 @@ const call = async (channel, arg) => {
 const STATES = {
   idle: ['●', 'Ready'], listening: ['🎙', 'Listening'], looking: ['👁', 'Looking'],
   thinking: ['✦', 'Thinking'], acting: ['➤', 'Acting'], waiting: ['✋', 'Waiting for your yes'],
+  paused: ['⏸', 'Paused while you use the mouse'],
 };
 function setState(name, detail) {
   const [icon, word] = STATES[name] || STATES.idle;
@@ -87,11 +88,14 @@ $('clearmarks').onclick = () => call('window.clearMarks');
 $('min').onclick = () => call('window.minimise');
 
 const escTwice = logic.doubleTap();
+// From this window, or from the global shortcut while a task runs.
+function escape() {
+  if (!$('consent').hidden) answerConsent(false);
+  if (escTwice(performance.now())) stopTask();
+}
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    if (!$('consent').hidden) answerConsent(false);
-    if (escTwice(performance.now())) stopTask();
-  } else if (e.altKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp'].includes(e.key)) {
+  if (e.key === 'Escape') escape();
+  else if (e.altKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp'].includes(e.key)) {
     e.preventDefault();
     call('window.corner', { corner: { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'centre' }[e.key] });
   }
@@ -107,6 +111,7 @@ function showConsent(c) {
   $('ctarget').textContent = c.target || 'Unknown';
   $('capp').textContent = c.app || 'Unknown';
   $('consent').hidden = false;
+  $('caction').scrollTop = 0;
   setState('waiting');
   call('window.show');
   $('consent').focus();
@@ -226,6 +231,7 @@ on('step', (s) => {
   $('steplabel').textContent = `Step ${steps}`;
 });
 on('consent', showConsent);
+on('escape', escape);
 on('error', (e) => { $('answer').textContent = e?.message ?? String(e); setState('idle'); });
 on('voice:level', (v) => { $('level').hidden = false; $('level').value = v?.level ?? v; });
 on('voice:partial', (v) => { $('partial').hidden = false; $('partial').textContent = v?.text ?? v; });

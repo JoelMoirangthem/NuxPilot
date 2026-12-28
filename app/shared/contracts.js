@@ -23,7 +23,7 @@ const CONTRACTS = {
 // Helper protocol (desktop/helper.py), JSON lines on stdio:
 //   request {id, method, params}   reply {id, result} | {id, error:{code, message}}   event {event, data}
 const HELPER_METHODS = ['window.active', 'window.list', 'controls', 'text', 'capture', 'control.act',
-  'input.pointer', 'input.key', 'input.text', 'hotkey.register', 'cursor.position'];
+  'input.pointer', 'input.drag', 'input.key', 'input.text', 'hotkey.register', 'cursor.position'];
 const HELPER_EVENTS = ['hotkey.down', 'hotkey.up', 'window.changed'];
 // Window  = {id, pid, title, app, rect:{x,y,w,h}}
 // Control = {ref, role, name, rect:{x,y,w,h}, states:[string], sensitive:boolean}
@@ -62,6 +62,7 @@ function memoryStore() {
     get: async (c, id) => data.get(k(c, id)),
     put: async (c, id, v) => { data.set(k(c, id), v); },
     delete: async (c, id) => { data.delete(k(c, id)); },
+    clear: async () => { data.clear(); },
   };
 }
 
