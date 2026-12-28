@@ -108,7 +108,11 @@ async function createPanel(electron, onWindow) {
 // tiny clickable window for its X, because a click-through window cannot see hover.
 function createOverlay(electron, log) {
   let windows = [], items = [];
-  const destroy = () => { for (const w of windows) if (!w.isDestroyed()) w.destroy(); windows = []; };
+  const destroy = () => {
+    const old = windows;
+    windows = []; // emptied first, so a 'closed' we cause is not taken for the X
+    for (const w of old) if (!w.isDestroyed()) w.destroy();
+  };
   const clear = () => { items = []; destroy(); };
 
   function open(bounds, page, data, clickThrough) {
@@ -148,8 +152,12 @@ function createOverlay(electron, log) {
         x: Math.round(Math.min(Math.max(cx, bounds.x), bounds.x + bounds.width - 24)),
         y: Math.round(Math.min(Math.max(cy - 22, bounds.y), bounds.y + bounds.height - 24)), width: 24, height: 24,
       }, 'close.html', {}, false);
-      // Only the person's click closes this window; destroy() does not emit 'close'.
-      close.on('close', () => { items = items.filter((_, n) => n !== i); setImmediate(render); });
+      // The page's window.close() emits 'closed' but not 'close'.
+      close.on('closed', () => {
+        if (!windows.includes(close)) return;
+        items = items.filter((_, n) => n !== i);
+        setImmediate(render);
+      });
     });
   }
 

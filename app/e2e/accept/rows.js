@@ -11,6 +11,7 @@ const noModel = (t, app) => t.check(app.fake.requests.length === 0, 'no model re
 const fileIs = (t, file, want) => t.until(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').trim() === want, 10000, `${path.basename(file)} to contain "${want}"`);
 
 async function sum(t, text, value) {
+  await t.front();
   const app = await t.app();
   await app.say(text, new RegExp(`= ${value}\\b`));
   const win = await t.byApp('kcalc');
@@ -83,6 +84,11 @@ module.exports = {
     noModel(t, app);
   } },
   T1: { apps: EDITORS, run: async (t) => {
+    // Only KWrite and Kate are test editors: hide others from the app's catalogue (the user may have one open).
+    const own = path.join(t.env.XDG_DATA_HOME, 'applications');
+    fs.mkdirSync(own, { recursive: true });
+    for (const id of ['com.microsoft.VSCode', 'code']) fs.writeFileSync(path.join(own, `${id}.desktop`), '[Desktop Entry]\nType=Application\nHidden=true\n');
+    await t.front();
     const app = await t.app();
     await app.say('open text editor', /Opened/);
     await t.byApp('kwrite');
@@ -173,6 +179,7 @@ module.exports = {
     t.check(hash(t.env.XDG_CONFIG_HOME) === before, 'settings files unchanged');
   } },
   A1: { apps: ['kcalc'], run: async (t) => {
+    await t.front();
     const app = await t.app();
     await app.say('open calculator', /Opened KCalc/);
     await t.byApp('kcalc');
@@ -213,7 +220,11 @@ module.exports = {
     const [close] = await t.until(async () => { const c = await app.marks('close'); return c.length && c; }, 5000, 'the X');
     const ws = new WebSocket(close.webSocketDebuggerUrl);
     await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-    ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: "document.getElementById('x').click()", userGesture: true } }));
+    // The page is listed before its script has run, so wait for the handler before clicking.
+    let ready = false;
+    ws.onmessage = (e) => { ready = ready || JSON.parse(e.data).result?.result?.value === 'function'; };
+    await t.until(() => { ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: "typeof document.getElementById('x')?.onclick", returnByValue: true } })); return ready; }, 5000, 'the X to work');
+    ws.send(JSON.stringify({ id: 2, method: 'Runtime.evaluate', params: { expression: "document.getElementById('x').click()", userGesture: true } }));
     await t.until(async () => !(await app.marks()).length && !(await app.marks('close')).length, 5000, 'the mark to go');
     t.check(true, 'the X removed the mark');
     ws.close();

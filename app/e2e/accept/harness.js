@@ -101,6 +101,11 @@ function createHarness({ id, desktop, portal }) {
     await until(async () => (await desktop.controls(win)).length, 10000, 'fixture controls');
     return { win, events, clicked: (name) => events.some((e) => e.event === 'clicked' && e.name === name), text: () => events.filter((e) => e.name === 'Name').at(-1)?.text || '' };
   };
+  // A test window of our own in front, for rows that open none before their first request.
+  t.front = async () => {
+    const { win } = await t.fixture();
+    await desktop.call('window.activate', { id: win.id });
+  };
   t.text = async (win) => (await desktop.call('text', { window: win })).text || '';
 
   // The app under test, with a throwaway profile pointed at the fake model.
