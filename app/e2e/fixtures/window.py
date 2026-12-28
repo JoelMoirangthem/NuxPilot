@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Test window: buttons (one called Delete), a name entry and a password field.
-Prints one JSON line per event. Usage: window.py [title]"""
+Prints one JSON line per event. Usage: window.py [title] [extra label]"""
 import json
 import sys
 
@@ -19,6 +19,8 @@ window.set_default_size(420, 260)
 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
 window.add(box)
 box.add(Gtk.Label(label="Error 42: the fixture file could not be saved."))
+if len(sys.argv) > 2:
+    box.add(Gtk.Label(label=sys.argv[2], wrap=True))
 row = Gtk.Box(spacing=8)
 box.add(row)
 for label in ("Press me", "Save", "Delete"):

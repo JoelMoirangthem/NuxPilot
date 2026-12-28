@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>NuxPilot fixture page</title>
+<h1>Error 42: fixture first marker</h1>
+<form onsubmit="hello.textContent = 'Hello ' + name_.value; return false">
+  <label>Name <input id="name_" autocomplete="off"></label>
+</form>
+<p id="hello" role="status"></p>
+<button onclick="details.hidden = false">Show details</button>
+<p id="details" hidden>Details text appears here</p>
+<button>Delete</button>
+<a href="two.html">Page two</a> <a href="two.html" target="_blank">Second tab</a>
+<p><label>Password <input type="password" value="hunter2-fixture"></label></p>
+<div style="height: 3000px"></div>
+<p>Lower marker: fixture last marker</p>
