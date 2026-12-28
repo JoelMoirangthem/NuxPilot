@@ -29,6 +29,31 @@ const nudge = (ctx, ref, direction, signal) => (ctx.nudge || ((r, d) => helper([
 
 const front = (ctx, signal) => ctx.desktop.call('window.active', { excludePid: process.pid }, { signal });
 
+// Remembers the target now; the result says later whether it is still there, for use after a mouse
+// pause. controls: those aimed at, with the rects the coordinates came from. Title and text are
+// compared only while nothing has been sent, because our own input changes them.
+async function guard(ctx, window, controls, signal) {
+  if (!ctx.desktop.reset) return undefined; // no mouse pause on this desktop
+  const look = async () => {
+    const active = await front(ctx, signal);
+    if (active?.id !== window.id) return null;
+    const all = await ctx.desktop.controls(active);
+    const text = (await ctx.desktop.call('text', { window: active }, { signal })).text || '';
+    return {
+      all, place: JSON.stringify([active.rect, all.filter((c) => c.states?.includes('focused')).map((c) => c.ref)]),
+      content: JSON.stringify([active.title, text]),
+    };
+  };
+  const safe = () => look().catch(() => { signal?.throwIfAborted(); return null; });
+  const then = await safe();
+  return async (sent) => {
+    const now = then && await safe();
+    return !!now && now.place === then.place && (sent || now.content === then.content)
+      && controls.filter(Boolean).every((c) => now.all.some((n) => n.ref === c.ref && n.name === c.name && n.role === c.role
+        && JSON.stringify(n.rect) === JSON.stringify(c.rect)));
+  };
+}
+
 // True only when the window is seen to be the active one afterwards.
 async function raise(ctx, window, signal) {
   const isFront = async () => (await front(ctx, signal))?.id === window.id;
@@ -78,4 +103,4 @@ async function snapshot(ctx, window, signal) {
 
 const changed = (ctx, window, before, signal, ms = 2000) => poll(async () => await snapshot(ctx, window, signal) !== before, ms, signal, 250);
 
-module.exports = { sleep, poll, raise, mark, aim, nudge, snapshot, changed, front };
+module.exports = { sleep, poll, raise, mark, aim, nudge, snapshot, changed, front, guard };

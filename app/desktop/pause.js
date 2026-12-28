@@ -15,7 +15,7 @@ module.exports = function createPause(desktop, { onPause = () => {}, still = 150
   });
   async function wait(signal) {
     let at = await where();
-    if (rest === null || at === null || at === rest) return;
+    if (rest === null || at === null || at === rest) { rest = at; return false; }
     onPause(true);
     for (let quiet = 0; quiet < still; quiet += every) {
       await sleep(every, signal);
@@ -24,21 +24,27 @@ module.exports = function createPause(desktop, { onPause = () => {}, still = 150
     }
     rest = at;
     onPause(false);
+    return true;
   }
   // Long text goes through in short pieces, so the mouse can pause it too.
-  async function act(method, params, options) {
+  // After a pause the person may have clicked elsewhere or moved things, so input goes out only if
+  // options.check(sent) still recognises the target. Without a check, nothing is sent.
+  async function act(method, params, options, sent = false) {
     options?.signal?.throwIfAborted();
-    await wait(options?.signal);
+    if (await wait(options?.signal) && method !== 'window.activate' && !await options?.check?.(sent)) {
+      throw Object.assign(new Error('You used the mouse and what I was aiming at may have changed, so I stopped.'), { code: 'refused' });
+    }
     options?.signal?.throwIfAborted();
     try { return await desktop.call(method, params, options); }
-    finally { rest = await where(); }
+    // Only our own pointer actions move the resting place. A move during typing is the person's.
+    finally { if (method === 'input.pointer' || method === 'input.drag') rest = await where(); }
   }
   async function call(method, params = {}, options) {
     if (!ACTS.has(method)) return desktop.call(method, params, options);
     const chars = method === 'input.text' && typeof params.text === 'string' ? [...params.text] : [];
     if (chars.length <= 20) return act(method, params, options);
     let result;
-    for (let i = 0; i < chars.length; i += 20) result = await act(method, { ...params, text: chars.slice(i, i + 20).join('') }, options);
+    for (let i = 0; i < chars.length; i += 20) result = await act(method, { ...params, text: chars.slice(i, i + 20).join('') }, options, i > 0);
     return result;
   }
   return { ...desktop, call, reset: () => { rest = null; } };

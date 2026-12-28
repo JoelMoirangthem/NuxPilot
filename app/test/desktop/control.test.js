@@ -25,10 +25,10 @@ function fake(positions) {
 
 test('actions wait until the person stops moving the mouse', async () => {
   // rest at 1, then the person moves through 2, 3, 4 and stops at 4
-  const d = fake([1, 1, 2, 3, 4, 4]), states = [];
+  const d = fake([1, 2, 3, 4, 4]), states = [];
   const p = createPause(d, { onPause: (on) => states.push(on), still: 4, every: 2 });
-  await p.call('input.key', { chord: 'enter' });
-  await p.call('input.key', { chord: 'enter' });
+  await p.call('input.key', { chord: 'enter' }, { check: () => true });
+  await p.call('input.key', { chord: 'enter' }, { check: () => true });
   assert.deepEqual(states, [true, false]);
   assert.equal(d.calls[1][1], 4);
 });

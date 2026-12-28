@@ -2,7 +2,7 @@
 // check it on screen and restore the clipboard. Owned by WP H.
 'use strict';
 const rules = require('../../act/rules');
-const { front, poll, sleep } = require('../../act/window');
+const { front, poll, sleep, guard } = require('../../act/window');
 const { task } = require('./commands');
 
 const SYSTEM = `Rewrite the user's selected text as they ask. Reply with the new text only: no quotes, no explanation.
@@ -20,7 +20,7 @@ async function rewrite(ctx, instruction, { signal, step }) {
   if (!window) throw new Error('No other window is open.');
   const key = async (chord) => {
     if ((await front(ctx, signal))?.id !== window.id) throw new Error('Another window came to the front, so I stopped.');
-    await ctx.desktop.call('input.key', { chord }, { signal, timeout: 100000 });
+    await ctx.desktop.call('input.key', { chord }, { signal, timeout: 100000, check: await guard(ctx, window, [], signal) });
   };
   const saved = read(clipboard);
   try {

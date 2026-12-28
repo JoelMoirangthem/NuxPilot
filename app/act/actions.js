@@ -8,7 +8,7 @@ const { needed } = require('./consent');
 
 // App strings go into model prompts and history: one line each.
 const line = (s) => String(s ?? '').replace(/[\s\u0085\u2028\u2029]+/g, ' ').trim();
-const { sleep, poll, raise, mark, aim, nudge, snapshot, changed } = require('./window');
+const { sleep, poll, raise, mark, aim, nudge, snapshot, changed, guard } = require('./window');
 
 const readText = async (ctx, window, signal) => (await ctx.desktop.call('text', { window }, { signal })).text || '';
 
@@ -65,9 +65,10 @@ const DIGITS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', '
 const OPS = { '+': 'Add', '-': 'Subtract', '*': 'Multiply', '/': 'Divide' };
 const SHOWN = { '*': '×', '/': '÷' };
 
-async function press(ctx, control, signal) {
+async function press(ctx, window, control, signal) {
   signal?.throwIfAborted();
-  await ctx.desktop.call('control.act', { ref: control.ref, action: 'press' }, { signal });
+  const check = await guard(ctx, window, [control], signal);
+  await ctx.desktop.call('control.act', { ref: control.ref, action: 'press' }, { signal, check });
 }
 
 // The display is the first line of KCalc's text. decimal is the locale's separator.
@@ -101,12 +102,12 @@ async function calculate(ctx, { tokens, value }, { signal, step = () => {}, deci
     else for (const ch of t) keys.push(ch === '.' ? ['Decimal point', '.'] : [DIGITS[Number(ch)], ch]);
   }
   const all = [...keys.map(([n]) => button(n)), button('Equals'), button('All clear')]; // all exist before any press
-  await press(ctx, all.at(-1), signal);
+  await press(ctx, window, all.at(-1), signal);
   let typed = '', shown = '';
   for (let i = 0; i < keys.length; i++) {
     const [name, symbol] = keys[i];
     await mark(ctx, all[i].rect, signal, 120);
-    await press(ctx, all[i], signal);
+    await press(ctx, window, all[i], signal);
     // KCalc may write ".5" as "0.5".
     typed += symbol === '.' && !/\d$/.test(typed) ? '0.' : symbol;
     if (!await poll(async () => (shown = await display()) === typed, 1500, signal)) {
@@ -115,7 +116,7 @@ async function calculate(ctx, { tokens, value }, { signal, step = () => {}, deci
     step(`Pressed ${name}. Display: ${shown}`);
   }
   await mark(ctx, button('Equals').rect, signal, 120);
-  await press(ctx, button('Equals'), signal);
+  await press(ctx, window, button('Equals'), signal);
   await poll(async () => NUMBER.test(shown = await display()), 2000, signal);
   ctx.overlay.clear();
   const expression = tokens.map((t) => SHOWN[t] || t).join(' ');
@@ -146,7 +147,8 @@ const BUTTON = { double_click: ['left', 'left'], right_click: ['right'] };
 async function pointer(ctx, window, control, action, { signal, pace = 1 }) {
   const before = await snapshot(ctx, window, signal);
   const [p] = await aim(ctx, window, [control], { signal, ms: 250 * pace });
-  for (const button of BUTTON[action]) await ctx.desktop.call('input.pointer', { ...p, button }, { signal });
+  const check = await guard(ctx, window, [control], signal);
+  for (const button of BUTTON[action]) await ctx.desktop.call('input.pointer', { ...p, button }, { signal, check });
   return !!await changed(ctx, window, before, signal);
 }
 
@@ -155,7 +157,8 @@ const SCROLL = { up: 'pageup', down: 'pagedown', left: 'left', right: 'right', t
 async function sendKey(ctx, window, chord, { signal, times = 1, wait = 2000 }) {
   const before = await snapshot(ctx, window, signal);
   if (!await raise(ctx, window, signal)) throw new Error(`I could not bring "${window.title}" to the front, so I did not press ${chord}.`);
-  for (let i = 0; i < times; i++) await ctx.desktop.call('input.key', { chord }, { signal, timeout: 100000 });
+  const check = await guard(ctx, window, [], signal);
+  for (let i = 0; i < times; i++) await ctx.desktop.call('input.key', { chord }, { signal, timeout: 100000, check: check && (() => check(i > 0)) });
   return !!await changed(ctx, window, before, signal, wait);
 }
 
@@ -173,7 +176,8 @@ async function drag(ctx, window, from, to, { signal, pace = 1 }) {
   if (typeof to === 'string') throw new Error('Tell me what to drag it onto.');
   const before = await snapshot(ctx, window, signal);
   const [a, b] = await aim(ctx, window, [from, to], { signal, ms: 250 * pace });
-  try { await ctx.desktop.call('input.drag', { x: a.x, y: a.y, toX: b.x, toY: b.y }, { signal }); }
+  const check = await guard(ctx, window, [from, to], signal);
+  try { await ctx.desktop.call('input.drag', { x: a.x, y: a.y, toX: b.x, toY: b.y }, { signal, check }); }
   catch (e) {
     if (e.code !== 'unsupported') throw e;
     throw Object.assign(new Error('I cannot drag yet: the desktop helper has no drag function.'), { code: 'unsupported' });
@@ -232,18 +236,18 @@ async function execute(ctx, action, seen, { signal, consent, confirmAll = false,
   let seenChange = true;
   if (action.action === 'click') {
     await mark(ctx, control.rect, signal, 250 * pace);
-    await press(ctx, control, signal);
+    await press(ctx, window, control, signal);
     ctx.overlay.clear();
   } else if (action.action === 'type') {
     // Keys go to whatever has focus, so make sure that is still the window we looked at.
     const front = await ctx.desktop.call('window.active', { excludePid: process.pid, activate: true }, { signal });
     if (front?.id !== window.id) throw new Error('Another window came to the front, so I did not type.');
-    await ctx.desktop.call('control.act', { ref: control.ref, action: 'focus' }, { signal });
-    await ctx.desktop.call('input.text', { text: action.text }, { signal, timeout: 100000 });
+    await ctx.desktop.call('control.act', { ref: control.ref, action: 'focus' }, { signal, check: await guard(ctx, window, [control], signal) });
+    await ctx.desktop.call('input.text', { text: action.text }, { signal, timeout: 100000, check: await guard(ctx, window, [control], signal) });
   } else if (action.action === 'key') {
     const front = await ctx.desktop.call('window.active', { excludePid: process.pid, activate: true }, { signal });
     if (front?.id !== window.id) throw new Error('Another window came to the front, so I did not type.');
-    await ctx.desktop.call('input.key', { chord: action.key }, { signal, timeout: 100000 });
+    await ctx.desktop.call('input.key', { chord: action.key }, { signal, timeout: 100000, check: await guard(ctx, window, [], signal) });
   } else if (action.action === 'scroll') seenChange = await scroll(ctx, window, action.text, { signal });
   else if (action.action === 'drag') seenChange = (await drag(ctx, window, control, to, { signal, pace })).verified;
   else seenChange = await pointer(ctx, window, control, action.action, { signal, pace });
