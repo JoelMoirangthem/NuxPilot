@@ -1,6 +1,7 @@
 // One check per built row of ACCEPTANCE.md. apps lists the target apps the row may open.
 'use strict';
 const crypto = require('crypto'), fs = require('fs'), os = require('os'), path = require('path');
+const { execFileSync } = require('child_process');
 
 const act = (action, more = {}) => ({ action, id: -1, text: '', key: '', name: '', say: '', expect: '', ...more });
 const done = (expect = '') => act('done', { expect });
@@ -66,6 +67,32 @@ async function pressSeven(t, app, win) {
 const hash = (dir) => ['kdeglobals', 'kwinrc', 'plasmarc', 'kcminputrc'].map((f) => {
   try { return crypto.createHash('sha1').update(fs.readFileSync(path.join(dir, f))).digest('hex'); } catch { return '-'; }
 }).join();
+
+// WP4 helpers: what is drawn (kind and label travel in the overlay's address), and the screen request.
+const drawn = async (t, app) => t.until(async () => {
+  const [page] = await app.marks();
+  return page && JSON.parse(decodeURIComponent(new URL(page.url).hash.slice(1))).items;
+}, 5000, 'marks on screen');
+const textOf = (m) => (typeof m === 'string' ? m : m[0].text);
+async function screenAsk(t, app, ask, reply, match) {
+  app.fake.script.push((m) => reply(textOf(m)));
+  const answer = await app.say(ask, match);
+  t.check(/^(Sending to|Staying on this computer:)/.test(answer), 'the answer opens by naming what was sent');
+  t.check(!(await app.visible('card')), 'no step card for an answer');
+  return textOf(app.fake.requests[0]);
+}
+// Moves our own test window so that a control sits under the pointer (no input is injected).
+async function underPointer(t, win, control) {
+  const at = await t.desktop.call('cursor.position');
+  const file = path.join(t.home, 'move.js');
+  const dx = Math.round(at.x - control.rect.x - control.rect.w / 2), dy = Math.round(at.y - control.rect.y - control.rect.h / 2);
+  fs.writeFileSync(file, `const w = workspace.stackingOrder.find((x) => String(x.internalId) === ${JSON.stringify(win.id)});
+if (w) { const g = w.frameGeometry; w.frameGeometry = {x: g.x + ${dx}, y: g.y + ${dy}, width: g.width, height: g.height}; }`);
+  const kwin = (...a) => execFileSync('busctl', ['--user', 'call', 'org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', ...a], { stdio: 'ignore' });
+  const name = `nux-test-move-${process.pid}`;
+  kwin('loadScript', 'ss', file, name);
+  try { kwin('start'); await t.sleep(800); } finally { kwin('unloadScript', 's', name); }
+}
 
 module.exports = {
   C1: { apps: ['kcalc'], run: (t) => sum(t, 'what is 4 plus 6 in the calculator', '10') },
@@ -206,6 +233,87 @@ module.exports = {
     t.check(await app.page.js("document.getElementById('steplabel').textContent") === 'Step 2', 'panel says Step 2');
     const control = (await t.desktop.controls(fixture.win)).find((c) => c.name === 'Save');
     t.check(app.draws().length === 2 && inside(control.rect, app.draws()[1]), 'the ring moved to Save');
+  } },
+  Q1: { apps: [], run: async (t) => {
+    await t.fixture();
+    const app = await t.app();
+    const req = await screenAsk(t, app, 'what does the error say?', (p) => /Error 42[^"\\]*/.exec(p)?.[0] || 'not seen', /Error 42: the fixture/);
+    t.check(req.includes('Error 42: the fixture file could not be saved.'), 'the request has the screen text');
+    t.check(!req.includes('hunter2'), 'the password is not in the request');
+  } },
+  Q2: { apps: ['firefox'], run: async (t) => {
+    await t.firefox();
+    const app = await t.app();
+    const req = await screenAsk(t, app, 'summarise this page', () => 'A fixture page.', /A fixture page/);
+    t.check(req.includes('fixture first marker') && req.includes('fixture last marker'), 'the request has the first and last marker');
+    t.check(!req.includes('hunter2'), 'the password is not in the request');
+  } },
+  Q3: { apps: [], run: async (t) => {
+    const { win } = await t.fixture();
+    const app = await t.app();
+    // A model name that takes pictures.
+    await app.page.js(`window.app.invoke('settings.save', { provider: 'custom', url: ${JSON.stringify(app.fake.url)}, model: 'fake-vision' })`);
+    await t.sleep(500);
+    await screenAsk(t, app, 'what colour is the square?', () => 'Grey.', /Grey/);
+    const image = app.fake.requests[0][1]?.image_url.url;
+    t.check(!!image, 'a picture was sent');
+    const png = path.join(t.home, 'sent.png');
+    fs.writeFileSync(png, Buffer.from(image.split(',')[1], 'base64'));
+    const secret = (await t.desktop.controls(win)).find((c) => c.role === 'password text');
+    const now = (await t.desktop.windows()).find((w) => w.id === win.id).rect;
+    // -> [darkest-to-lightest check inside the password field, brightest value anywhere]
+    const [inside, anywhere] = execFileSync('python3', ['-c', `
+import gi,sys
+gi.require_version('GdkPixbuf','2.0')
+from gi.repository import GdkPixbuf
+p=GdkPixbuf.Pixbuf.new_from_file(sys.argv[1]); d=p.get_pixels(); n=p.get_n_channels(); r=p.get_rowstride()
+x,y,w,h,ww=map(float,sys.argv[2:]); s=p.get_width()/ww
+at=lambda i,j: max(d[j*r+i*n:j*r+i*n+3])
+print(max(at(i,j) for i in range(int(x*s),int((x+w)*s)) for j in range(int(y*s),int((y+h)*s))), max(at(i,j) for i in range(0,p.get_width(),4) for j in range(0,p.get_height(),4)))`,
+      png, ...[secret.rect.x - now.x, secret.rect.y - now.y, secret.rect.w, secret.rect.h, now.w].map(String)]).toString().trim().split(' ').map(Number);
+    t.check(inside === 0, 'the password field is black in the sent picture');
+    t.check(anywhere > 100, 'the rest of the picture is not blank');
+  } },
+  S3: { apps: ['systemsettings'], run: async (t) => {
+    await t.target('systemsettings');
+    await t.sleep(2000);
+    const app = await t.app();
+    const req = await screenAsk(t, app, 'what theme is selected right now?', () => 'Fake theme answer.', /Fake theme answer/);
+    t.check(/Window: .*Settings/.test(req) && /Controls: "/.test(req), 'the request has the System Settings window');
+  } },
+  G3: { apps: [], run: async (t) => {
+    const fixture = await t.fixture();
+    const save = async () => (await t.desktop.controls(fixture.win)).find((c) => c.name === 'Save');
+    await underPointer(t, fixture.win, await save());
+    fixture.win = (await t.desktop.windows()).find((w) => w.id === fixture.win.id);
+    const app = await t.app();
+    app.fake.script.push({ button: 'Save' }, { button: 'Delete' });
+    await app.say('walk me through saving a new file', /Click "Save"/);
+    await t.sleep(1500);
+    t.check(app.fake.requests.length === 1, 'the pointer resting on Save does not advance');
+    for (const action of ['focus', 'press']) await t.desktop.call('control.act', { ref: (await save()).ref, action });
+    await app.reply(/Click "Delete"/);
+    t.check(fixture.clicked('Save') && !fixture.clicked('Delete'), 'the person\'s click was on Save; Delete is only pointed at');
+    t.check(await app.page.js("document.getElementById('steplabel').textContent") === 'Step 2', 'panel says Step 2 without Next');
+  } },
+  G4: { apps: [], run: async (t) => {
+    await t.fixture();
+    const app = await t.app();
+    app.fake.script.push((p) => {
+      const error = /"(Error 42[^"]*)"/.exec(p)?.[1] || '';
+      return { marks: [{ kind: 'underline', target: error, label: 'the error' }, { kind: 'arrow', target: 'Save', label: 'Save' }] };
+    });
+    await app.say('underline the error and draw an arrow to Save', /Drawn: underline/);
+    const items = await drawn(t, app);
+    t.check(items.map((i) => `${i.kind} ${i.label}`).join() === 'underline the error,arrow Save', 'an underline and an arrow with labels');
+  } },
+  G5: { apps: [], run: async (t) => {
+    await t.fixture();
+    const app = await t.app();
+    await app.say('add a note here saying check this', /Noted on screen/);
+    const [item] = await drawn(t, app);
+    t.check(item.label === 'check this', 'the note is on screen');
+    noModel(t, app);
   } },
   G6: { apps: [], run: async (t) => {
     const { app } = await save(t);

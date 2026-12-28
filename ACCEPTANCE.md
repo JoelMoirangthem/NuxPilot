@@ -48,7 +48,7 @@ Fixtures still to make: `page.html` (field, button, link, long scroll, Delete, p
 | **System settings** (read-only) | | | | | |
 | S1 | "open system settings" | Window appears | WL | B | H |
 | S2 | "where do I change the colour scheme?" | Ring on the Colours entry; nothing changed | LOG rect inside AT control, F | B | G |
-| S3 | "what theme is selected right now?" | Answer names the theme shown | CDP vs AT | M | G |
+| S3 | "what theme is selected right now?" | Answer names the theme shown | CDP vs AT | B | G |
 | **Open and switch apps** | | | | | |
 | A1 | "open calculator" (not running) | KCalc starts, no model call | WL, REQ empty | B | H |
 | A2 | "switch to the text editor" (behind another window) | KWrite comes to front | `window.active` | M | H |
@@ -58,15 +58,15 @@ Fixtures still to make: `page.html` (field, button, link, long scroll, Delete, p
 | D1 | hold talk key: "meet me at five" (KWrite focused) | Words inserted at cursor; clipboard restored | AT, clipboard | M | V |
 | D2 | "dictate: new paragraph, thanks for the notes" (into page field) | Text in field, not treated as a command | AT, REQ | M | V |
 | **Screen questions** | | | | | |
-| Q1 | "what does the error say?" | Answer quotes "Error 42" | CDP; REQ has screen image/text | M | G |
-| Q2 | "summarise this page" | Summary uses the whole fixture page | REQ contains first and last marker | M | G |
-| Q3 | (vision model) "what colour is the square?" with password field shown | Correct answer; sent image has password blacked | REQ image pixels | M | G (mask in D is built) |
+| Q1 | "what does the error say?" | Answer quotes "Error 42" | CDP; REQ has screen image/text | B | G |
+| Q2 | "summarise this page" | Summary uses the whole fixture page | REQ contains first and last marker | B | G |
+| Q3 | (vision model) "what colour is the square?" with password field shown | Correct answer; sent image has password blacked | REQ image pixels | B | G (mask in D is built) |
 | **Guidance and drawing** | | | | | |
 | G1 | "where is the save button" | Ring on Save, not pressed | LOG rect in control, EV no click | P | G |
 | G2 | "walk me through saving a new file", press Next | Ring moves step by step | LOG, CDP "Step 2" | P | G |
-| G3 | same, user clicks the ringed control | Advances without Next | EV then LOG | M | G |
-| G4 | "underline the error and draw an arrow to Save" | Underline and arrow with labels | LOG kinds (overlay draws them; nothing asks) | M | G |
-| G5 | "add a note here saying check this" | Note drawn on screen | overlay window count | M | G |
+| G3 | same, user clicks the ringed control | Advances without Next | EV then LOG | B | G |
+| G4 | "underline the error and draw an arrow to Save" | Underline and arrow with labels | LOG kinds (overlay draws them; nothing asks) | B | G |
+| G5 | "add a note here saying check this" | Note drawn on screen | overlay window count | B | G |
 | G6 | "clear the drawings" | All marks gone, no model call | WL, REQ | B | U |
 | G7 | click the X on a mark | Only that mark goes | `e2e/ui/run.js` (not run) | B | U |
 | **Multi-step, steering** | | | | | |
