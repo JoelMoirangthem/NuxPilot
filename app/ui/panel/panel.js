@@ -46,8 +46,9 @@ async function run(channel, arg) {
   $('next').disabled = $('act').disabled = false;
   setState('idle');
   if (r.error) $('answer').textContent = r.error;
+  else if (r.answer) $('answer').textContent = r.answer;
   else if (r.instruction) { $('answer').textContent = r.instruction; $('steplabel').textContent = `Step ${++steps}`; }
-  $('card').hidden = !!r.error && !steps;
+  $('card').hidden = !!r.answer || (!!r.error && !steps); // an answer is not a step
   if (queued) { const text = queued; queued = ''; showQueued(); ask(text); }
 }
 

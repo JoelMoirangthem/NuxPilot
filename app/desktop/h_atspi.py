@@ -58,7 +58,7 @@ def targeted(window):
     return pool if len(pool) == 1 else []
 
 
-def walk(node, path, visit, depth=0, budget=None):
+def walk(node, path, visit, depth=0, budget=None, need=Atspi.StateType.SHOWING):
     """Calls visit(node, path, state, role) on showing nodes. False if the tree was cut short."""
     budget = budget if budget is not None else [20000]
     budget[0] -= 1
@@ -69,12 +69,12 @@ def walk(node, path, visit, depth=0, budget=None):
     complete = True
     try:
         state, role = node.get_state_set(), node.get_role_name()
-        if depth and not state.contains(Atspi.StateType.SHOWING):
+        if depth and not state.contains(need):
             return True
         visit(node, path, state, role)
         count = node.get_child_count()
         for i in range(min(count, 1000)):
-            complete &= walk(node.get_child_at_index(i), f"{path}.{i}", visit, depth + 1, budget)
+            complete &= walk(node.get_child_at_index(i), f"{path}.{i}", visit, depth + 1, budget, need)
         return complete and count <= 1000
     except GLib.Error:
         return False
@@ -97,16 +97,20 @@ def _rect(node, origin):
 
 
 def controls(params):
-    """params.window = {pid, title, rect}. Rects come back in screen logical pixels."""
+    """params.window = {pid, title, rect}. Rects come back in screen logical pixels.
+    params.labels also lists plain text on screen, so that it can be marked."""
     window = params["window"]
+    labels = {"label", "heading", "paragraph", "static"} if params.get("labels") else ()
     out = []
 
     def visit(node, path, state, role):
         # GTK 3 entries have the role "text".
-        known = role in ROLES or (role == "text" and state.contains(Atspi.StateType.EDITABLE))
+        known = role in ROLES or role in labels or (role == "text" and state.contains(Atspi.StateType.EDITABLE))
         if not known or len(out) >= 150:
             return
         name = _name(node, role)
+        if not name and role in labels and node.get_text_iface():
+            name = Atspi.Text.get_text(node.get_text_iface(), 0, 60).replace("\ufffc", "").strip()
         rect = name and _rect(node, window["rect"])
         if rect:
             out.append({
@@ -121,7 +125,8 @@ def controls(params):
 
 
 def text(params):
-    """Visible text of one window. Password fields are left out."""
+    """Visible text of one window, or with params.whole also what is scrolled out of view.
+    Password fields are left out."""
     window = params["window"]
     parts, size = [], 0
 
@@ -144,7 +149,8 @@ def text(params):
     tops = targeted(window)
     if not tops:
         raise RuntimeError("This window does not expose its text")
-    complete = all([walk(top, str(i), visit) for i, top in tops])
+    need = Atspi.StateType.VISIBLE if params.get("whole") else Atspi.StateType.SHOWING
+    complete = all([walk(top, str(i), visit, need=need) for i, top in tops])
     joined = "\n".join(parts)
     return {"text": joined[:20000], "truncated": not complete or len(joined) > 20000}
 
