@@ -49,8 +49,11 @@ function prompt(goal, extra, seen, history) {
   ].join('\n');
 }
 
-// Is proof a whole word or phrase of what the person asked?
-const asked = (words, proof) => proof.length > 1
+// Words that are on many screens and so prove nothing.
+const FILLER = new Set(('the a an and or to of in on at it is be for with from into by this that these those my your me you then now until '
+  + 'ok yes no go do get set put make use say says show open close click press type save send add new file window app page text button').split(' '));
+// Is proof a distinctive whole word or phrase of what the person asked?
+const asked = (words, proof) => proof.split(/[^\p{L}\p{N}]+/u).some((w) => w.length > 2 && !FILLER.has(w))
   && new RegExp(`(^|[^\\p{L}\\p{N}])${proof.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'u').test(words.join('\n').toLowerCase());
 
 async function run(ctx, goal, { signal, consent, step = () => {}, extra = [], maxSteps = 15, settle = 600, pace = 1, instructions = '', ...opening }) {

@@ -22,3 +22,20 @@ test('3: only sliders and scroll bars are dragged without a card', () => {
   for (const role of ['slider', 'scroll bar']) assert.strictEqual(why(role), null, role);
   for (const role of ['scroll pane', 'split pane', 'list item', 'icon']) assert.ok(why(role), role);
 });
+
+test('9: a filler word from the request does not verify a result', async () => {
+  const go = async (goal, expect) => {
+    let screen = '';
+    const controls = [{ ref: 'n', name: 'Next', role: 'push button' }];
+    const window = { id: 'w', title: 'Fixture' };
+    const desktop = {
+      activeWindow: async () => window, windows: async () => [window], controls: async () => controls,
+      async call(m) { if (m === 'control.act') screen = 'Go to the page and see the Invoice 42'; return m === 'text' ? { text: screen } : window; },
+    };
+    const replies = [{ action: 'click', id: 0 }, { action: 'done', expect }];
+    const ai = { info: () => ({}), stream: async () => JSON.stringify(replies.shift()) };
+    return (await agent.run({ desktop, overlay, ai, log() {} }, goal, { settle: 0 })).verified;
+  };
+  for (const word of ['the', 'to', 'and', 'go to the', 'page']) assert.strictEqual(await go('go to the page and open invoice 42', word), false, word);
+  assert.strictEqual(await go('go to the page and open invoice 42', 'invoice 42'), true);
+});
